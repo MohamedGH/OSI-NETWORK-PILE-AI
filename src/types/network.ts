@@ -433,7 +433,11 @@ export interface BandwidthCalculationResult {
 // Switch L2, VLAN 802.1Q, Router L3, Gateway & Hierarchical IP
 // ========================================================
 
-export type RoutingScenarioId = 'SAME_VLAN_SWITCH' | 'INTER_VLAN_ROUTER' | 'EXTERNAL_GATEWAY';
+export type RoutingScenarioId =
+  | 'SAME_VLAN_SWITCH'
+  | 'INTER_VLAN_ROUTER'
+  | 'L3_SWITCH_SVI'
+  | 'EXTERNAL_GATEWAY';
 
 export interface VlanDefinition {
   readonly vlanId: number;

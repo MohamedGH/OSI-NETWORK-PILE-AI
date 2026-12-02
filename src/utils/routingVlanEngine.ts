@@ -266,6 +266,59 @@ export const getRoutingScenarioSteps = (scenario: RoutingScenarioId): RoutingJou
     ];
   }
 
+  if (scenario === 'L3_SWITCH_SVI') {
+    return [
+      {
+        stepNumber: 1,
+        equipment: 'PC-Compta-1 (VLAN 10 · Access Fa0/1)',
+        osiLayer: 3,
+        actionTitle: 'Envoi vers la passerelle SVI Vlan10 du Switch L3',
+        explanationFr:
+          'PC-Compta-1 (192.168.10.10/24) veut joindre Serveur-ERP (10.10.30.50/24). Le masque /24 diffère : il adresse la trame L2 à sa passerelle 192.168.10.1, portée directement par l’interface virtuelle SVI Vlan10 du Switch de Niveau 3.',
+        frameSummary: {
+          srcMac: 'AA:11:22:33:44:01',
+          dstMac: '00:1C:73:00:00:10 (SVI Vlan10)',
+          vlanTag8021q: 'Access VLAN 10 (entrée directe sur Switch L3)',
+          srcIp: '192.168.10.10',
+          dstIp: '10.10.30.50',
+          ttl: 64,
+        },
+      },
+      {
+        stepNumber: 2,
+        equipment: 'Switch Niveau 3 (ASIC Matériel · TCAM + FIB)',
+        osiLayer: 3,
+        actionTitle: 'Routage inter-VLAN interne à débit filaire (sans câble Trunk externe)',
+        explanationFr:
+          'Contrairement au Switch L2 + Routeur externe, le Switch L3 possède sa propre table de routage en puce ASIC (TCAM). Il route en interne de SVI Vlan10 vers SVI Vlan30 en ~1 µs, décrémente le TTL (64 -> 63) et réécrit les MAC sans sortir sur aucun lien Trunk.',
+        frameSummary: {
+          srcMac: '00:1C:73:00:00:30 (SVI Vlan30)',
+          dstMac: 'CC:11:22:33:44:04 (Serveur-ERP)',
+          vlanTag8021q: 'Routage ASIC interne : SVI Vlan10 -> SVI Vlan30',
+          srcIp: '192.168.10.10',
+          dstIp: '10.10.30.50',
+          ttl: 63,
+        },
+      },
+      {
+        stepNumber: 3,
+        equipment: 'Port Access Fa0/4 -> Serveur-ERP (VLAN 30)',
+        osiLayer: 2,
+        actionTitle: 'Commutation L2 finale vers le Serveur-ERP à pleine vitesse',
+        explanationFr:
+          'Le moteur L2 du même Switch L3 consulte sa table CAM (CC:11:22:33:44:04 -> Fa0/4, VLAN 30) et sort la trame directement vers le serveur. Débit maximal garanti (ex. 10/40/100 Gbps sans goulot Router-on-a-Stick).',
+        frameSummary: {
+          srcMac: '00:1C:73:00:00:30 (SVI Vlan30)',
+          dstMac: 'CC:11:22:33:44:04 (Serveur-ERP)',
+          vlanTag8021q: 'Access VLAN 30 (livraison directe)',
+          srcIp: '192.168.10.10',
+          dstIp: '10.10.30.50',
+          ttl: 63,
+        },
+      },
+    ];
+  }
+
   // EXTERNAL_GATEWAY
   return [
     {

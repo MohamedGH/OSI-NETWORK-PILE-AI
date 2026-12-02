@@ -30,6 +30,7 @@ import {
   ROUTER_TABLE,
   analyzeHierarchicalIp,
   findLongestPrefixMatch,
+  getRoutingScenarioSteps,
 } from '../utils/routingVlanEngine';
 import {
   calculatePropagationDelayUs,
@@ -269,6 +270,20 @@ export const runAutomatedTestSuite = (): TestSuiteReport => {
     '0.0.0.0/0 via Gi0/1 (198.51.100.1)',
     `${lpmGateway?.destinationPrefix}/${lpmGateway?.prefixLength} via ${lpmGateway?.exitInterface}`,
     'Toute destination hors sous-réseaux connus emprunte la passerelle par défaut'
+  );
+
+  const l3Steps = getRoutingScenarioSteps('L3_SWITCH_SVI');
+  addTest(
+    'rv-04',
+    'Switch Niveau 3 (SVI Vlan10 -> Vlan30) : Routage ASIC interne avec décrément TTL et réécriture MAC',
+    'ROUTING_VLAN',
+    l3Steps.length === 3 &&
+      l3Steps[0].frameSummary.ttl === 64 &&
+      l3Steps[1].frameSummary.ttl === 63 &&
+      l3Steps[1].frameSummary.srcMac.includes('00:1C:73:00:00:30'),
+    'TTL 64->63, SrcMAC réécrite en SVI Vlan30 (00:1C:73:00:00:30)',
+    `TTL=${l3Steps[0].frameSummary.ttl}->${l3Steps[1].frameSummary.ttl}, SrcMAC=${l3Steps[1].frameSummary.srcMac}`,
+    'Un Switch L3 route entre VLANs directement en matériel sans traverser de lien Trunk externe'
   );
 
   // ========================================================

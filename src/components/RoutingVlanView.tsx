@@ -38,10 +38,12 @@ export const RoutingVlanView: React.FC = () => {
     dispatch({ type: 'SET_ROUTING_SCENARIO', payload: sc });
     notify(
       sc === 'SAME_VLAN_SWITCH'
-        ? 'Scénario Switch L2 : livraison directe dans le même VLAN 10 sans routeur'
+        ? 'Switch L2 : livraison directe dans le même VLAN 10 sans routeur'
         : sc === 'INTER_VLAN_ROUTER'
-        ? 'Scénario VLAN + Routeur : bascule vers la Passerelle via Trunk 802.1Q'
-        : 'Scénario Passerelle WAN : routage par défaut 0.0.0.0/0 vers Internet',
+        ? 'Switch L2 + Routeur externe : passage par Trunk 802.1Q (Router-on-a-Stick)'
+        : sc === 'L3_SWITCH_SVI'
+        ? 'Switch L3 (Multicouche) : routage inter-VLAN matériel via SVI Vlan10 -> Vlan30'
+        : 'Passerelle WAN : routage par défaut 0.0.0.0/0 vers Internet',
       'info'
     );
   };
@@ -54,33 +56,34 @@ export const RoutingVlanView: React.FC = () => {
           <div className="text-xs text-slate-400">
             <span>Couches 2 & 3 OSI</span>
             <span className="mx-2">·</span>
-            <span>Switch MAC / CAM</span>
+            <span>Switch L2 (MAC/CAM) & Switch L3 (SVI/ASIC)</span>
             <span className="mx-2">·</span>
-            <span>VLAN IEEE 802.1Q</span>
+            <span>VLAN 802.1Q</span>
             <span className="mx-2">·</span>
             <span>Routeur & Passerelle</span>
             <span className="mx-2">·</span>
-            <span>Adressage Hiérarchique CIDR</span>
+            <span>CIDR Hiérarchique</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
-            Switch, VLAN 802.1Q, Routeur, Passerelle & Adressage Hiérarchique
+            Commutateurs Niveau 2 & 3, VLAN, Routeur & Adressage Hiérarchique
           </h1>
           <p className="text-sm text-slate-400 leading-relaxed">
-            Comprenez comment un commutateur L2 isole les VLAN, pourquoi un hôte envoie ses paquets distants à sa passerelle par défaut, comment le routeur L3 réécrit les adresses MAC et pourquoi l’adressage IP hiérarchique permet le routage mondial.
+            Comparez le commutateur de niveau 2 (table MAC/VLAN), le commutateur de niveau 3 (routage matériel SVI à débit filaire), la passerelle par défaut, le routeur WAN et l’adressage IP hiérarchique.
           </p>
         </div>
 
         {/* Interactive Scenario Tabs */}
         <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-900 border border-slate-800 rounded-lg self-start">
           {[
-            { id: 'SAME_VLAN_SWITCH', label: '1. Switch (Même VLAN)' },
-            { id: 'INTER_VLAN_ROUTER', label: '2. VLAN + Routeur (Trunk)' },
-            { id: 'EXTERNAL_GATEWAY', label: '3. Passerelle (0.0.0.0/0)' },
+            { id: 'SAME_VLAN_SWITCH', label: '1. Switch L2 (Même VLAN)' },
+            { id: 'INTER_VLAN_ROUTER', label: '2. Switch L2 + Routeur' },
+            { id: 'L3_SWITCH_SVI', label: '3. Switch L3 (SVI ASIC)' },
+            { id: 'EXTERNAL_GATEWAY', label: '4. Passerelle (0.0.0.0/0)' },
           ].map(item => (
             <button
               key={item.id}
               onClick={() => handleScenarioChange(item.id as RoutingScenarioId)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
                 routingScenario === item.id
                   ? 'bg-sky-600 text-white'
                   : 'text-slate-400 hover:text-white'
@@ -171,36 +174,64 @@ export const RoutingVlanView: React.FC = () => {
               <line x1="234" y1="168" x2="320" y2="125" stroke="#10b981" strokeWidth="2" />
               <text x="276" y="162" textAnchor="middle" className="fill-slate-400 text-[9px] font-mono">Access VLAN 30</text>
 
-              {/* Switch L2 */}
+              {/* Switch L2 or Multilayer L3 */}
               <rect
-                x="320"
-                y="72"
-                width="135"
-                height="80"
+                x="305"
+                y="66"
+                width="160"
+                height="92"
                 rx="8"
                 fill="#0f172a"
-                stroke={currentStep.osiLayer === 2 ? '#38bdf8' : '#475569'}
-                strokeWidth={currentStep.osiLayer === 2 ? '2.5' : '1.5'}
+                stroke={
+                  routingScenario === 'L3_SWITCH_SVI'
+                    ? '#10b981'
+                    : currentStep.osiLayer === 2
+                    ? '#38bdf8'
+                    : '#475569'
+                }
+                strokeWidth={routingScenario === 'L3_SWITCH_SVI' || currentStep.osiLayer === 2 ? '2.5' : '1.5'}
               />
-              <text x="387" y="102" textAnchor="middle" className="fill-white text-[11px] font-semibold">Switch L2</text>
-              <text x="387" y="118" textAnchor="middle" className="fill-slate-400 text-[9px] font-mono">Table MAC + VLANs</text>
-              <text x="387" y="135" textAnchor="middle" className="fill-amber-300 text-[9px] font-mono">Isolation L2 stricte</text>
+              <text x="385" y="94" textAnchor="middle" className="fill-white text-[11px] font-semibold">
+                {routingScenario === 'L3_SWITCH_SVI' ? 'Switch Niveau 3 (ASIC)' : 'Switch Niveau 2'}
+              </text>
+              <text x="385" y="111" textAnchor="middle" className="fill-slate-400 text-[9px] font-mono">
+                {routingScenario === 'L3_SWITCH_SVI' ? 'CAM + Table FIB / TCAM' : 'Table MAC + VLANs'}
+              </text>
+              <text
+                x="385"
+                y="128"
+                textAnchor="middle"
+                className={routingScenario === 'L3_SWITCH_SVI' ? 'fill-emerald-300 text-[9px] font-mono font-semibold' : 'fill-amber-300 text-[9px] font-mono'}
+              >
+                {routingScenario === 'L3_SWITCH_SVI' ? 'SVI Vlan10 ↔ SVI Vlan30' : 'Isolation L2 stricte'}
+              </text>
+              {routingScenario === 'L3_SWITCH_SVI' && (
+                <text x="385" y="144" textAnchor="middle" className="fill-sky-300 text-[8.5px] font-mono">
+                  Routage interne 10–100 Gbps
+                </text>
+              )}
 
               {/* Trunk Link 802.1Q */}
               <line
-                x1="455"
+                x1="465"
                 y1="112"
                 x2="565"
                 y2="112"
-                stroke={routingScenario === 'SAME_VLAN_SWITCH' ? '#334155' : '#f59e0b'}
+                stroke={
+                  routingScenario === 'SAME_VLAN_SWITCH' || routingScenario === 'L3_SWITCH_SVI'
+                    ? '#334155'
+                    : '#f59e0b'
+                }
                 strokeWidth="3"
-                strokeDasharray={routingScenario === 'SAME_VLAN_SWITCH' ? '4 4' : 'none'}
+                strokeDasharray={
+                  routingScenario === 'SAME_VLAN_SWITCH' || routingScenario === 'L3_SWITCH_SVI' ? '4 4' : 'none'
+                }
               />
-              <text x="510" y="96" textAnchor="middle" className="fill-amber-300 text-[9px] font-mono font-semibold">
-                Trunk 802.1Q
+              <text x="515" y="96" textAnchor="middle" className="fill-amber-300 text-[9px] font-mono font-semibold">
+                {routingScenario === 'L3_SWITCH_SVI' ? 'Bypass Trunk' : 'Trunk 802.1Q'}
               </text>
-              <text x="510" y="128" textAnchor="middle" className="fill-slate-400 text-[8.5px] font-mono">
-                Tag VID 10 / 20 / 30
+              <text x="515" y="128" textAnchor="middle" className="fill-slate-400 text-[8.5px] font-mono">
+                {routingScenario === 'L3_SWITCH_SVI' ? 'Routé en interne' : 'Tag VID 10 / 20 / 30'}
               </text>
 
               {/* Router L3 & Default Gateways */}
@@ -211,8 +242,20 @@ export const RoutingVlanView: React.FC = () => {
                 height="100"
                 rx="8"
                 fill="#0f172a"
-                stroke={currentStep.osiLayer === 3 && routingScenario !== 'SAME_VLAN_SWITCH' ? '#10b981' : '#475569'}
-                strokeWidth={currentStep.osiLayer === 3 && routingScenario !== 'SAME_VLAN_SWITCH' ? '2.5' : '1.5'}
+                stroke={
+                  currentStep.osiLayer === 3 &&
+                  routingScenario !== 'SAME_VLAN_SWITCH' &&
+                  routingScenario !== 'L3_SWITCH_SVI'
+                    ? '#10b981'
+                    : '#475569'
+                }
+                strokeWidth={
+                  currentStep.osiLayer === 3 &&
+                  routingScenario !== 'SAME_VLAN_SWITCH' &&
+                  routingScenario !== 'L3_SWITCH_SVI'
+                    ? '2.5'
+                    : '1.5'
+                }
               />
               <text x="652" y="86" textAnchor="middle" className="fill-white text-[11px] font-semibold">Routeur L3 / Passerelle</text>
               <text x="652" y="105" textAnchor="middle" className="fill-sky-300 text-[9px] font-mono">Gi0/0.10 : 192.168.10.1</text>
@@ -283,40 +326,40 @@ export const RoutingVlanView: React.FC = () => {
 
         {/* Right Zone (4 cols): Role Synthesis & Definitions */}
         <div className="lg:col-span-4 bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-5">
-          <h2 className="text-base font-semibold text-white">Synthèse des 4 Équipements & Concepts</h2>
+          <h2 className="text-base font-semibold text-white">Rôle des Équipements L2 & L3</h2>
 
-          <div className="space-y-4 text-xs">
-            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1.5">
-              <div className="font-semibold text-sky-400">1. Switch (Commutateur · Couche 2)</div>
+          <div className="space-y-3.5 text-xs">
+            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1">
+              <div className="font-semibold text-sky-400">1. Switch Niveau 2 (Commutateur L2)</div>
               <p className="text-slate-300 leading-relaxed">
-                Relie les machines d’un <strong>même VLAN / réseau local</strong> grâce à leur <strong>adresse MAC</strong> physique. Ne regarde jamais l’adresse IP et ne décrémente pas le TTL.
+                Commute les trames dans un <strong>même VLAN</strong> via leur <strong>adresse MAC</strong> (table CAM). Ne lit ni l’IP ni le TTL.
               </p>
             </div>
 
-            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1.5">
-              <div className="font-semibold text-amber-400">2. VLAN (IEEE 802.1Q · Segmentation L2)</div>
+            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1">
+              <div className="font-semibold text-emerald-400">2. Switch Niveau 3 (Multicouche / SVI)</div>
               <p className="text-slate-300 leading-relaxed">
-                Découpe un switch physique en plusieurs réseaux logiques étanches. Un port <strong>Access</strong> n’appartient qu’à un VLAN (trame sans tag), tandis qu’un port <strong>Trunk</strong> transporte plusieurs VLAN via un tag de 4 octets (<code className="text-amber-300">0x8100</code>).
+                Combine un switch L2 et un moteur de routage <strong>matériel ASIC (TCAM/FIB)</strong>. Porte des interfaces virtuelles <strong>SVI</strong> (<code className="text-emerald-300">Vlan10</code>, <code className="text-emerald-300">Vlan30</code>) pour router entre VLANs à 10–100 Gbps sans routeur externe.
               </p>
             </div>
 
-            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1.5">
-              <div className="font-semibold text-emerald-400">3. Routeur (Couche 3)</div>
+            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1">
+              <div className="font-semibold text-amber-400">3. VLAN IEEE 802.1Q</div>
               <p className="text-slate-300 leading-relaxed">
-                Interconnecte des réseaux IP distincts (ex. VLAN 10 ↔ VLAN 30 ↔ Internet). Il lit l’IP destination, choisit le meilleur préfixe (LPM), décrémente le TTL et <strong>réécrit les adresses MAC</strong> à chaque saut.
+                Segmente un switch en domaines de diffusion isolés. Port <strong>Access</strong> (sans tag) vs port <strong>Trunk</strong> (<code className="text-amber-300">0x8100</code>).
               </p>
             </div>
 
-            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1.5">
-              <div className="font-semibold text-slate-100">4. Passerelle par défaut (Gateway)</div>
+            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1">
+              <div className="font-semibold text-slate-100">4. Routeur WAN & Passerelle par défaut</div>
               <p className="text-slate-300 leading-relaxed">
-                Porte de sortie d’un sous-réseau (l’IP locale du routeur, ex. <code className="text-sky-300">192.168.10.1</code>). Dès qu’une IP cible est hors du masque local, le PC envoie la trame vers l’adresse MAC de sa passerelle.
+                La <strong>Passerelle</strong> (ex. <code className="text-sky-300">192.168.10.1</code>) est l’IP de sortie locale (SVI sur Switch L3 ou sous-interface sur Routeur). Le <strong>Routeur dédié</strong> gère en plus le NAT, BGP, VPN IPsec et la sortie Internet.
               </p>
             </div>
           </div>
 
           <div className="border-t border-slate-800 pt-4 space-y-2">
-            <div className="text-xs font-semibold text-slate-200">VLANs configurés dans le lab</div>
+            <div className="text-xs font-semibold text-slate-200">VLANs & SVI configurés dans le lab</div>
             <div className="space-y-1.5 font-mono text-[11px] tabular-nums">
               {VLAN_DEFINITIONS.map(v => (
                 <div key={v.vlanId} className="flex items-center justify-between text-slate-300 bg-slate-950 px-3 py-2 rounded border border-slate-800">
@@ -325,6 +368,101 @@ export const RoutingVlanView: React.FC = () => {
                 </div>
               ))}
             </div>
+          </div>
+        </div>
+      </div>
+
+      {/* SECTION 2: Detailed Comparison & Concrete Examples — Switch L2 vs Switch L3 */}
+      <div className="border-t border-slate-800 pt-8 space-y-6">
+        <div className="space-y-1 max-w-3xl">
+          <h2 className="text-lg font-bold text-white">
+            Comparatif Détaillé & Exemples Concrets : Switch Niveau 2 vs Switch Niveau 3
+          </h2>
+          <p className="text-xs text-slate-400 leading-relaxed">
+            Un commutateur de niveau 3 ne remplace pas totalement un routeur WAN de bordure, mais il élimine le goulet d’étranglement entre VLANs au cœur d’un campus ou d’un datacenter.
+          </p>
+        </div>
+
+        <div className="overflow-x-auto border border-slate-800 rounded-xl">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead className="bg-slate-950 text-slate-400 border-b border-slate-800">
+              <tr>
+                <th className="py-3 px-4">Critère technique</th>
+                <th className="py-3 px-4 text-sky-400">Commutateur Niveau 2 (Switch L2)</th>
+                <th className="py-3 px-4 text-emerald-400">Commutateur Niveau 3 (Switch L3 / Multicouche)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70 bg-slate-900/50 text-slate-300">
+              <tr>
+                <td className="py-3 px-4 font-semibold text-white">Couche OSI & Adresse analysée</td>
+                <td className="py-3 px-4">Couche 2 (Liaison) · Adresse <strong>MAC</strong> (48 bits) + ID VLAN</td>
+                <td className="py-3 px-4">Couches 2 & 3 (Liaison + Réseau) · Adresse <strong>MAC</strong> + Adresse <strong>IP</strong> (32 bits)</td>
+              </tr>
+              <tr>
+                <td className="py-3 px-4 font-semibold text-white">Tables internes</td>
+                <td className="py-3 px-4 font-mono text-[11px]">Table CAM (MAC → Port + VLAN)</td>
+                <td className="py-3 px-4 font-mono text-[11px]">Table CAM + Table de routage FIB/TCAM + Table ARP</td>
+              </tr>
+              <tr>
+                <td className="py-3 px-4 font-semibold text-white">Routage inter-VLAN</td>
+                <td className="py-3 px-4"><strong>Impossible seul</strong> : exige un lien Trunk 802.1Q vers un routeur externe</td>
+                <td className="py-3 px-4"><strong>Natif en interne</strong> via des interfaces SVI (<code className="font-mono text-emerald-300">interface Vlan10</code>, <code className="font-mono text-emerald-300">Vlan30</code>)</td>
+              </tr>
+              <tr>
+                <td className="py-3 px-4 font-semibold text-white">Moteur & Débit</td>
+                <td className="py-3 px-4">Puce ASIC L2 à latence ~1 µs (même VLAN uniquement)</td>
+                <td className="py-3 px-4">Puce ASIC L2/L3 (CEF matériel) : route entre VLANs à 10–100 Gbps sans CPU</td>
+              </tr>
+              <tr>
+                <td className="py-3 px-4 font-semibold text-white">Modification de la trame</td>
+                <td className="py-3 px-4">Aucune sur les MAC ni sur le TTL (seul le tag 802.1Q change entre Access et Trunk)</td>
+                <td className="py-3 px-4">Lors d’un routage : <strong>décrémente TTL (-1)</strong>, recalcule Checksum IP et <strong>réécrit MAC Src/Dst</strong></td>
+              </tr>
+              <tr>
+                <td className="py-3 px-4 font-semibold text-white">Exemples concrets de déploiement</td>
+                <td className="py-3 px-4">Switch d’accès d’étage reliant 48 PC/imprimantes/bornes Wi-Fi (ex. Catalyst 2960, Aruba 2530)</td>
+                <td className="py-3 px-4">Switch cœur de réseau campus ou ToR datacenter portant toutes les passerelles VLAN + OSPF (ex. Catalyst 9300/9500)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        {/* Two Concrete Walkthrough Examples */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-3">
+            <div className="text-xs font-mono text-sky-400">Exemple A · Commutateur Niveau 2 (Même VLAN 10)</div>
+            <h3 className="text-sm font-bold text-white">
+              PC-Compta-1 (192.168.10.10) envoie un fichier à PC-Compta-2 (192.168.10.20)
+            </h3>
+            <ol className="space-y-2 text-xs text-slate-300 list-decimal list-inside leading-relaxed">
+              <li>
+                PC-Compta-1 vérifie le masque <code className="font-mono text-sky-300">/24</code> : les deux IP sont dans <code className="font-mono">192.168.10.0/24</code>.
+              </li>
+              <li>
+                Il met <code className="font-mono text-amber-300">Dst MAC = AA:11:22:33:44:02</code> (appris par ARP).
+              </li>
+              <li>
+                Le <strong>Switch L2</strong> lit sa table CAM sur VLAN 10 : <code className="font-mono">AA:11:22:33:44:02 → Fa0/2</code>. Il commute directement la trame vers Fa0/2 sans toucher à l’IP ni au TTL (<code className="font-mono">TTL = 64</code>).
+              </li>
+            </ol>
+          </div>
+
+          <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-3">
+            <div className="text-xs font-mono text-emerald-400">Exemple B · Commutateur Niveau 3 (Inter-VLAN via SVI)</div>
+            <h3 className="text-sm font-bold text-white">
+              PC-Compta-1 (VLAN 10 · 192.168.10.10) interroge Serveur-ERP (VLAN 30 · 10.10.30.50)
+            </h3>
+            <ol className="space-y-2 text-xs text-slate-300 list-decimal list-inside leading-relaxed">
+              <li>
+                Destination hors <code className="font-mono">/24</code> : le PC envoie la trame vers sa passerelle <code className="font-mono text-sky-300">192.168.10.1</code> (interface virtuelle <strong>SVI Vlan10</strong> du Switch L3).
+              </li>
+              <li>
+                Le <strong>Switch L3</strong> consulte sa table FIB en ASIC (<code className="font-mono">10.10.30.0/24 → SVI Vlan30</code>), décrémente le TTL (<code className="font-mono text-amber-300">64 → 63</code>) et réécrit les MAC (<code className="font-mono">Src = SVI Vlan30</code>, <code className="font-mono">Dst = CC:11:22:33:44:04</code>).
+              </li>
+              <li>
+                Le paquet sort immédiatement sur le port <code className="font-mono">Fa0/4</code> (VLAN 30) à 10–100 Gbps sans jamais passer par un routeur externe.
+              </li>
+            </ol>
           </div>
         </div>
       </div>
