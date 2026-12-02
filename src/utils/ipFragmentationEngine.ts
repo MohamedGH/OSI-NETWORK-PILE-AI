@@ -163,12 +163,16 @@ export const createInitialReassemblyBuffer = (expectedTotalPayloadBytes: number)
   expectedTotalPayloadBytes,
   receivedPayloadBytes: 0,
   receivedFragments: [],
+  droppedFragmentIndices: [],
+  corruptedFragmentIndices: [],
+  arrivalOrder: [],
   missingByteRanges: expectedTotalPayloadBytes > 0 ? [{ start: 0, end: expectedTotalPayloadBytes - 1 }] : [],
   isComplete: false,
   isTimedOut: false,
   reassembledPayload: null,
   timerSecondsRemaining: 30,
-  logMessages: [`Tampon de réassemblage initialisé : attente de ${expectedTotalPayloadBytes} octets utiles.`],
+  icmpTimeExceededSent: false,
+  logMessages: [`Tampon de réassemblage initialisé : attente de ${expectedTotalPayloadBytes} octets utiles (Minuteur RFC 791 : 30s).`],
 });
 
 /**
@@ -184,6 +188,9 @@ export const insertFragmentIntoBuffer = (
   if (alreadyPresent) return buffer;
 
   const updatedReceived = [...buffer.receivedFragments, { ...fragment, status: 'RECEIVED' as const }];
+  const updatedDropped = buffer.droppedFragmentIndices.filter(i => i !== fragment.fragmentIndex);
+  const updatedCorrupted = buffer.corruptedFragmentIndices.filter(i => i !== fragment.fragmentIndex);
+  const updatedOrder = [...buffer.arrivalOrder, fragment.fragmentIndex];
   const sortedFragments = [...updatedReceived].sort((a, b) => a.byteRangeStart - b.byteRangeStart);
 
   // Recompute missing byte holes
@@ -203,17 +210,28 @@ export const insertFragmentIntoBuffer = (
 
   const receivedPayloadBytes = sortedFragments.reduce((sum, f) => sum + f.payloadLength, 0);
   const hasLastFragmentArrived = sortedFragments.some(f => f.mf === false);
-  const isComplete = missingByteRanges.length === 0 && hasLastFragmentArrived && receivedPayloadBytes === buffer.expectedTotalPayloadBytes;
+  const isComplete =
+    missingByteRanges.length === 0 &&
+    hasLastFragmentArrived &&
+    receivedPayloadBytes === buffer.expectedTotalPayloadBytes;
+
+  const isOutOfOrder =
+    updatedOrder.length > 1 && updatedOrder[updatedOrder.length - 1] < updatedOrder[updatedOrder.length - 2];
 
   const reassembledPayload = isComplete ? sortedFragments.map(f => f.payloadText).join('') : null;
   const logEntry = isComplete
-    ? `Fragment #${fragment.fragmentIndex} reçu (Offset=${fragment.fragmentOffset}, MF=0). Réassemblage complet réussi !`
-    : `Fragment #${fragment.fragmentIndex} inséré [${fragment.byteRangeStart}..${fragment.byteRangeEnd}] (Offset=${fragment.fragmentOffset}, MF=${fragment.mf ? 1 : 0}).`;
+    ? `Fragment #${fragment.fragmentIndex + 1} reçu (Offset=${fragment.fragmentOffset}, MF=${fragment.mf ? 1 : 0}). Réassemblage complet réussi !`
+    : `Fragment #${fragment.fragmentIndex + 1} inséré à l’offset ${fragment.fragmentOffset * 8}B [${fragment.byteRangeStart}..${fragment.byteRangeEnd}]${
+        isOutOfOrder ? ' (Hors-ordre : placé directement via Fragment Offset)' : ''
+      }.`;
 
   return {
     ...buffer,
     receivedPayloadBytes,
     receivedFragments: updatedReceived,
+    droppedFragmentIndices: updatedDropped,
+    corruptedFragmentIndices: updatedCorrupted,
+    arrivalOrder: updatedOrder,
     missingByteRanges,
     isComplete,
     reassembledPayload,
@@ -221,17 +239,68 @@ export const insertFragmentIntoBuffer = (
   };
 };
 
-export const tickReassemblyBufferTimer = (buffer: ReassemblyBufferState): ReassemblyBufferState => {
+/**
+ * Simulates a fragment lost in the network (bufferbloat drop, link failure)
+ */
+export const markFragmentDropped = (
+  buffer: ReassemblyBufferState,
+  fragmentIndex: number
+): ReassemblyBufferState => {
+  if (buffer.isTimedOut || buffer.isComplete) return buffer;
+  if (buffer.receivedFragments.some(f => f.fragmentIndex === fragmentIndex)) return buffer;
+  if (buffer.droppedFragmentIndices.includes(fragmentIndex)) return buffer;
+
+  return {
+    ...buffer,
+    droppedFragmentIndices: [...buffer.droppedFragmentIndices, fragmentIndex],
+    logMessages: [
+      ...buffer.logMessages.slice(-8),
+      `Perte en transit du Fragment #${fragmentIndex + 1} : IPv4 ne retransmet pas. L’hôte B attend jusqu’à expiration du minuteur RFC 791.`,
+    ],
+  };
+};
+
+/**
+ * Simulates a bit corruption caught by L2 FCS CRC32 or L3 IPv4 Header Checksum -> silent drop
+ */
+export const markFragmentCorrupted = (
+  buffer: ReassemblyBufferState,
+  fragmentIndex: number
+): ReassemblyBufferState => {
+  if (buffer.isTimedOut || buffer.isComplete) return buffer;
+  if (buffer.receivedFragments.some(f => f.fragmentIndex === fragmentIndex)) return buffer;
+  if (buffer.corruptedFragmentIndices.includes(fragmentIndex)) return buffer;
+
+  return {
+    ...buffer,
+    corruptedFragmentIndices: [...buffer.corruptedFragmentIndices, fragmentIndex],
+    logMessages: [
+      ...buffer.logMessages.slice(-8),
+      `Erreur détectée (FCS CRC32 / Checksum IP) sur Fragment #${fragmentIndex + 1} : trame jetée silencieusement au niveau L2/L3.`,
+    ],
+  };
+};
+
+export const tickReassemblyBufferTimer = (
+  buffer: ReassemblyBufferState,
+  decrementSeconds = 1
+): ReassemblyBufferState => {
   if (buffer.isComplete || buffer.isTimedOut) return buffer;
-  const nextSec = Math.max(0, buffer.timerSecondsRemaining - 1);
+  const nextSec = Math.max(0, buffer.timerSecondsRemaining - decrementSeconds);
   if (nextSec === 0) {
+    const hasOffsetZero = buffer.receivedFragments.some(f => f.fragmentOffset === 0);
     return {
       ...buffer,
       timerSecondsRemaining: 0,
       isTimedOut: true,
+      receivedFragments: [],
+      receivedPayloadBytes: 0,
+      icmpTimeExceededSent: hasOffsetZero,
       logMessages: [
         ...buffer.logMessages.slice(-8),
-        'Expiration du délai RFC 791 (30s) : fragments incomplets purgés de la mémoire et envoi ICMP Time Exceeded (Type 11 Code 1).',
+        hasOffsetZero
+          ? 'Expiration RFC 791 (0s) : TOUS les fragments en RAM sont purgés + envoi ICMP Time Exceeded (Type 11, Code 1) vers la source.'
+          : 'Expiration RFC 791 (0s) : TOUS les fragments en RAM sont purgés (pas d’ICMP Type 11 Code 1 car le fragment Offset=0 manque).',
       ],
     };
   }
@@ -240,3 +309,4 @@ export const tickReassemblyBufferTimer = (buffer: ReassemblyBufferState): Reasse
     timerSecondsRemaining: nextSec,
   };
 };
+

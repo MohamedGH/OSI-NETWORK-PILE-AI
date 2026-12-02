@@ -27,21 +27,23 @@ export const HeaderNav: React.FC = () => {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-4">
         {/* Zone 1: Single text element wordmark */}
         <button
-          onClick={() => navigateTo('tcp-engine')}
+          onClick={() => navigateTo('routing-vlan')}
           className="text-base sm:text-lg font-bold tracking-tight text-white font-display whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400"
         >
           SimuRéseau OSI
         </button>
 
         {/* Zone 2: Clean text navigation links */}
-        <nav className="hidden lg:flex items-center gap-6 text-xs font-medium text-slate-400" aria-label="Navigation principale">
-          {routes.map(r => {
+        <nav className="hidden lg:flex items-center gap-4 xl:gap-5 text-xs font-medium text-slate-400" aria-label="Navigation principale">
+          {routes.map((r, idx) => {
             const isActive = currentRoute === r.id;
             return (
               <button
                 key={r.id}
                 onClick={() => navigateTo(r.id)}
                 className={`py-4 whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                  idx >= 6 ? 'hidden xl:inline-flex' : ''
+                } ${
                   isActive
                     ? 'border-sky-400 text-white font-semibold'
                     : 'border-transparent text-slate-400 hover:text-slate-200'

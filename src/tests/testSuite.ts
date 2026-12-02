@@ -23,8 +23,14 @@ import {
   calculateIpFragmentation,
   createInitialReassemblyBuffer,
   insertFragmentIntoBuffer,
+  markFragmentDropped,
   tickReassemblyBufferTimer,
 } from '../utils/ipFragmentationEngine';
+import {
+  ROUTER_TABLE,
+  analyzeHierarchicalIp,
+  findLongestPrefixMatch,
+} from '../utils/routingVlanEngine';
 import {
   calculatePropagationDelayUs,
   calculateOpticalAttenuationDb,
@@ -211,6 +217,58 @@ export const runAutomatedTestSuite = (): TestSuiteReport => {
     'isComplete = true, 0 trou restant',
     `isComplete = ${reassemblyBuf.isComplete}, trous = ${reassemblyBuf.missingByteRanges.length}`,
     'Le tampon de l’hôte récepteur réordonne les fragments via leur champ Fragment Offset'
+  );
+
+  let timeoutBuf = createInitialReassemblyBuffer(fragPlan.originalPayloadSize);
+  timeoutBuf = insertFragmentIntoBuffer(timeoutBuf, fragPlan.fragments[0]);
+  timeoutBuf = markFragmentDropped(timeoutBuf, 1);
+  timeoutBuf = tickReassemblyBufferTimer(timeoutBuf, 30);
+  addTest(
+    'frag-04',
+    'Expiration Minuteur RFC 791 (Fragment perdu -> Purge RAM totale + ICMP Type 11 Code 1)',
+    'IP_FRAGMENTATION',
+    timeoutBuf.isTimedOut && timeoutBuf.receivedFragments.length === 0 && timeoutBuf.icmpTimeExceededSent,
+    'isTimedOut=true, RAM=0 fragments, ICMP 11/1=true',
+    `isTimedOut=${timeoutBuf.isTimedOut}, RAM=${timeoutBuf.receivedFragments.length}, ICMP=${timeoutBuf.icmpTimeExceededSent}`,
+    'Un seul fragment perdu entraîne la destruction de tous les autres fragments déjà reçus après timeout'
+  );
+
+  // ========================================================
+  // 3b. Switch, VLAN 802.1Q, Router LPM & Hierarchical IP
+  // ========================================================
+  const hierAnalysis = analyzeHierarchicalIp('192.168.10.42', 24);
+  addTest(
+    'rv-01',
+    'Adressage Hiérarchique CIDR (192.168.10.42/24 -> Réseau 192.168.10.0, 254 hôtes)',
+    'ROUTING_VLAN',
+    hierAnalysis.networkAddress === '192.168.10.0' &&
+      hierAnalysis.broadcastAddress === '192.168.10.255' &&
+      hierAnalysis.usableHostCount === 254,
+    'Réseau 192.168.10.0, Broadcast 192.168.10.255, 254 hôtes',
+    `Réseau ${hierAnalysis.networkAddress}, Broadcast ${hierAnalysis.broadcastAddress}, ${hierAnalysis.usableHostCount} hôtes`,
+    'Séparation binaire stricte : 24 bits de préfixe réseau + 8 bits d’identifiant hôte'
+  );
+
+  const lpmVlan30 = findLongestPrefixMatch('10.10.30.50', ROUTER_TABLE);
+  addTest(
+    'rv-02',
+    'Longest Prefix Match (10.10.30.50 -> /24 Gi0/0.30 prioritaire sur /16 agrégé et /0)',
+    'ROUTING_VLAN',
+    lpmVlan30?.prefixLength === 24 && lpmVlan30?.exitInterface === 'Gi0/0.30',
+    '10.10.30.0/24 via Gi0/0.30 (VLAN 30)',
+    `${lpmVlan30?.destinationPrefix}/${lpmVlan30?.prefixLength} via ${lpmVlan30?.exitInterface}`,
+    'Le routeur sélectionne toujours le masque le plus spécifique (/24 > /16 > /0)'
+  );
+
+  const lpmGateway = findLongestPrefixMatch('8.8.8.8', ROUTER_TABLE);
+  addTest(
+    'rv-03',
+    'Passerelle par Défaut (8.8.8.8 -> Route 0.0.0.0/0 vers FAI WAN)',
+    'ROUTING_VLAN',
+    lpmGateway?.destinationPrefix === '0.0.0.0' && lpmGateway?.prefixLength === 0,
+    '0.0.0.0/0 via Gi0/1 (198.51.100.1)',
+    `${lpmGateway?.destinationPrefix}/${lpmGateway?.prefixLength} via ${lpmGateway?.exitInterface}`,
+    'Toute destination hors sous-réseaux connus emprunte la passerelle par défaut'
   );
 
   // ========================================================

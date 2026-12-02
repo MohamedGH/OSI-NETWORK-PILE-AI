@@ -8,6 +8,7 @@ import { ErrorBoundary, ErrorManagerProvider } from './errors/errorManager';
 import { RouteManagerProvider, useRouteManager } from './router/routeManager';
 import { NetworkStoreProvider } from './store/stateManager';
 import { HeaderNav } from './components/HeaderNav';
+import { RoutingVlanView } from './components/RoutingVlanView';
 import { TcpCongestionView } from './components/TcpCongestionView';
 import { ErrorDetectionSandboxView } from './components/ErrorDetectionSandboxView';
 import { TownTransitView } from './components/TownTransitView';
@@ -19,6 +20,8 @@ const ActiveRouteStage: React.FC = () => {
   const { currentRoute } = useRouteManager();
 
   switch (currentRoute) {
+    case 'routing-vlan':
+      return <RoutingVlanView />;
     case 'tcp-engine':
       return <TcpCongestionView />;
     case 'errors':
@@ -32,7 +35,7 @@ const ActiveRouteStage: React.FC = () => {
     case 'tests':
       return <TestSuiteView />;
     default:
-      return <TcpCongestionView />;
+      return <RoutingVlanView />;
   }
 };
 

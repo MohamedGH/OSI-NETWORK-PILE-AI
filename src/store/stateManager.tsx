@@ -22,6 +22,7 @@ import {
   TownFlightPacket,
   TownSimulationMetrics,
   TownSimulationScope,
+  RoutingScenarioId,
 } from '../types/network';
 import {
   TcpEngineState,
@@ -35,6 +36,8 @@ import {
   calculateIpFragmentation,
   createInitialReassemblyBuffer,
   insertFragmentIntoBuffer,
+  markFragmentDropped,
+  markFragmentCorrupted,
   tickReassemblyBufferTimer,
 } from '../utils/ipFragmentationEngine';
 import {
@@ -48,6 +51,7 @@ import {
   buildEncapsulatedPacket,
   calculateBandwidthMetrics,
 } from '../utils/packetPipeline';
+import { getRoutingScenarioSteps } from '../utils/routingVlanEngine';
 import { runAutomatedTestSuite } from '../tests/testSuite';
 
 export interface NetworkState {
@@ -87,7 +91,14 @@ export interface NetworkState {
   readonly bandwidthParams: BandwidthCalculationParams;
   readonly bandwidthResult: BandwidthCalculationResult;
 
-  // 6. Automated Unit Tests
+  // 6. Switch L2, VLAN 802.1Q, Router L3, Gateway & Hierarchical Addressing
+  readonly routingScenario: RoutingScenarioId;
+  readonly routingStep: number;
+  readonly hierarchicalIpInput: string;
+  readonly hierarchicalPrefixLen: number;
+  readonly lpmTargetIp: string;
+
+  // 7. Automated Unit Tests
   readonly testReport: TestSuiteReport;
 }
 
@@ -125,15 +136,25 @@ export type NetworkAction =
   // IP Fragmentation Actions
   | { type: 'UPDATE_FRAG_OPTIONS'; payload: Partial<FragmentationInputOptions> }
   | { type: 'RECEIVE_FRAGMENT_BY_INDEX'; payload: number }
+  | { type: 'DROP_FRAGMENT_BY_INDEX'; payload: number }
+  | { type: 'CORRUPT_FRAGMENT_BY_INDEX'; payload: number }
   | { type: 'RECEIVE_NEXT_FRAGMENT' }
+  | { type: 'RECEIVE_OUT_OF_ORDER_SEQUENCE' }
   | { type: 'RESET_REASSEMBLY_BUFFER' }
   | { type: 'SET_FRAG_AUTO_PLAY'; payload: boolean }
-  | { type: 'TICK_REASSEMBLY_TIMER' }
+  | { type: 'TICK_REASSEMBLY_TIMER'; payload?: number }
 
   // OSI & Bandwidth Actions
   | { type: 'UPDATE_PACKET_OPTIONS'; payload: Partial<PacketBuilderOptions> }
   | { type: 'SET_INSPECTED_LAYER'; payload: OsiLayerNumber }
   | { type: 'UPDATE_BANDWIDTH_PARAMS'; payload: Partial<BandwidthCalculationParams> }
+
+  // Switch, VLAN, Router, Gateway & Hierarchical Actions
+  | { type: 'SET_ROUTING_SCENARIO'; payload: RoutingScenarioId }
+  | { type: 'SET_ROUTING_STEP'; payload: number }
+  | { type: 'SET_HIERARCHICAL_IP'; payload: string }
+  | { type: 'SET_HIERARCHICAL_PREFIX'; payload: number }
+  | { type: 'SET_LPM_TARGET_IP'; payload: string }
 
   // Global & Test Actions
   | { type: 'RUN_TEST_SUITE' }
@@ -215,6 +236,12 @@ const createInitialState = (): NetworkState => {
     inspectedOsiLayer: 4,
     bandwidthParams: initialBwParams,
     bandwidthResult: calculateBandwidthMetrics(initialBwParams),
+
+    routingScenario: 'INTER_VLAN_ROUTER',
+    routingStep: 1,
+    hierarchicalIpInput: '192.168.10.42',
+    hierarchicalPrefixLen: 24,
+    lpmTargetIp: '10.10.30.50',
 
     testReport: runAutomatedTestSuite(),
   };
@@ -386,14 +413,44 @@ export const networkReducer = (state: NetworkState, action: NetworkAction): Netw
         reassemblyBuffer: insertFragmentIntoBuffer(state.reassemblyBuffer, frag),
       };
     }
+    case 'DROP_FRAGMENT_BY_INDEX':
+      return {
+        ...state,
+        reassemblyBuffer: markFragmentDropped(state.reassemblyBuffer, action.payload),
+        isFragAutoPlaying: false,
+      };
+    case 'CORRUPT_FRAGMENT_BY_INDEX':
+      return {
+        ...state,
+        reassemblyBuffer: markFragmentCorrupted(state.reassemblyBuffer, action.payload),
+        isFragAutoPlaying: false,
+      };
     case 'RECEIVE_NEXT_FRAGMENT': {
       const nextFrag = state.fragPlan.fragments.find(
-        f => !state.reassemblyBuffer.receivedFragments.some(rf => rf.fragmentIndex === f.fragmentIndex)
+        f =>
+          !state.reassemblyBuffer.receivedFragments.some(rf => rf.fragmentIndex === f.fragmentIndex) &&
+          !state.reassemblyBuffer.droppedFragmentIndices.includes(f.fragmentIndex) &&
+          !state.reassemblyBuffer.corruptedFragmentIndices.includes(f.fragmentIndex)
       );
       if (!nextFrag) return { ...state, isFragAutoPlaying: false };
       return {
         ...state,
         reassemblyBuffer: insertFragmentIntoBuffer(state.reassemblyBuffer, nextFrag),
+      };
+    }
+    case 'RECEIVE_OUT_OF_ORDER_SEQUENCE': {
+      const frags = state.fragPlan.fragments;
+      if (frags.length <= 1) return state;
+      // Deliver in reverse order (last fragment first, then middle, then first)
+      let buf = createInitialReassemblyBuffer(state.fragPlan.originalPayloadSize);
+      const reversed = [...frags].reverse();
+      for (const f of reversed) {
+        buf = insertFragmentIntoBuffer(buf, f);
+      }
+      return {
+        ...state,
+        reassemblyBuffer: buf,
+        isFragAutoPlaying: false,
       };
     }
     case 'RESET_REASSEMBLY_BUFFER':
@@ -407,7 +464,7 @@ export const networkReducer = (state: NetworkState, action: NetworkAction): Netw
     case 'TICK_REASSEMBLY_TIMER':
       return {
         ...state,
-        reassemblyBuffer: tickReassemblyBufferTimer(state.reassemblyBuffer),
+        reassemblyBuffer: tickReassemblyBufferTimer(state.reassemblyBuffer, action.payload ?? 1),
       };
 
     // OSI & Bandwidth Actions
@@ -433,6 +490,27 @@ export const networkReducer = (state: NetworkState, action: NetworkAction): Netw
         bandwidthResult: calculateBandwidthMetrics(nextBw),
       };
     }
+
+    // Switch, VLAN, Router, Gateway & Hierarchical Actions
+    case 'SET_ROUTING_SCENARIO':
+      return {
+        ...state,
+        routingScenario: action.payload,
+        routingStep: 1,
+      };
+    case 'SET_ROUTING_STEP': {
+      const maxSteps = getRoutingScenarioSteps(state.routingScenario).length;
+      return {
+        ...state,
+        routingStep: Math.max(1, Math.min(maxSteps, action.payload)),
+      };
+    }
+    case 'SET_HIERARCHICAL_IP':
+      return { ...state, hierarchicalIpInput: action.payload };
+    case 'SET_HIERARCHICAL_PREFIX':
+      return { ...state, hierarchicalPrefixLen: action.payload };
+    case 'SET_LPM_TARGET_IP':
+      return { ...state, lpmTargetIp: action.payload };
 
     case 'RUN_TEST_SUITE':
       return { ...state, testReport: runAutomatedTestSuite() };
@@ -476,6 +554,23 @@ export const NetworkStoreProvider: React.FC<{ children: ReactNode }> = ({ childr
     }, 900);
     return () => clearInterval(timer);
   }, [state.isFragAutoPlaying]);
+
+  // 1-second RFC 791 Reassembly Timer countdown when waiting for missing fragments
+  useEffect(() => {
+    const waiting =
+      state.reassemblyBuffer.receivedFragments.length > 0 &&
+      !state.reassemblyBuffer.isComplete &&
+      !state.reassemblyBuffer.isTimedOut;
+    if (!waiting) return;
+    const timer = setInterval(() => {
+      dispatch({ type: 'TICK_REASSEMBLY_TIMER', payload: 1 });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [
+    state.reassemblyBuffer.receivedFragments.length,
+    state.reassemblyBuffer.isComplete,
+    state.reassemblyBuffer.isTimedOut,
+  ]);
 
   return (
     <NetworkStoreContext.Provider value={{ state, dispatch }}>

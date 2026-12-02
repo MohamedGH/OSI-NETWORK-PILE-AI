@@ -15,9 +15,21 @@ export interface RouteItem {
 
 export const APP_ROUTES: RouteItem[] = [
   {
+    id: 'routing-vlan',
+    label: 'Switch L2, VLAN 802.1Q, Routeur, Passerelle & Adressage Hiérarchique',
+    shortLabel: 'Switch & VLAN',
+    description: 'Table MAC, étiquettes VLAN 802.1Q, passerelle par défaut, routage L3 et adressage CIDR.',
+  },
+  {
+    id: 'fragmentation',
+    label: 'Fragmentation & Réassemblage IPv4 (MTU / PMTUD)',
+    shortLabel: 'Fragmentation MTU',
+    description: 'Découpe par goulet MTU, erreurs/pertes, arrivée hors-ordre, minuteur RFC 791 et PMTUD.',
+  },
+  {
     id: 'tcp-engine',
     label: 'Contrôle TCP : CUBIC, Reno, Tahoe, BBR & Fenêtre Glissante',
-    shortLabel: 'TCP CUBIC & Fenêtre',
+    shortLabel: 'TCP & Fenêtre',
     description: 'Courbes de congestion W(t), comparateur multi-protocoles, fenêtre glissante et SACK.',
   },
   {
@@ -33,12 +45,6 @@ export const APP_ROUTES: RouteItem[] = [
     description: 'Traversée urbaine FTTH/5G et backbone national DWDM (Paris–Lyon–Marseille, EDFA, ROADM).',
   },
   {
-    id: 'fragmentation',
-    label: 'Fragmentation & Réassemblage IPv4 (MTU / PMTUD)',
-    shortLabel: 'Fragmentation MTU',
-    description: 'Découpe par goulet MTU, alignement sur 8 octets, drapeaux DF/MF et réassemblage hôte.',
-  },
-  {
     id: 'osi',
     label: 'Encapsulation OSI (L7–L1) & Calculateur Goodput',
     shortLabel: 'OSI & Débits',
@@ -47,8 +53,8 @@ export const APP_ROUTES: RouteItem[] = [
   {
     id: 'tests',
     label: 'Validation & Tests Unitaires Automatisés',
-    shortLabel: 'Tests Unitaires',
-    description: 'Vérification mathématique de tous les moteurs (CUBIC, CRC32, MTU, Optique).',
+    shortLabel: 'Tests',
+    description: 'Vérification mathématique de tous les moteurs (Switch/VLAN, MTU, CUBIC, CRC32, Optique).',
   },
 ];
 
@@ -64,7 +70,7 @@ export const RouteManagerProvider: React.FC<{ children: ReactNode }> = ({ childr
   const [currentRoute, setCurrentRoute] = useState<AppRoute>(() => {
     const hash = window.location.hash.replace('#', '') as AppRoute;
     const isValid = APP_ROUTES.some(r => r.id === hash);
-    return isValid ? hash : 'tcp-engine';
+    return isValid ? hash : 'routing-vlan';
   });
 
   useEffect(() => {

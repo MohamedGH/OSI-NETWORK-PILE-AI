@@ -250,11 +250,15 @@ export interface ReassemblyBufferState {
   readonly expectedTotalPayloadBytes: number;
   readonly receivedPayloadBytes: number;
   readonly receivedFragments: IpFragment[];
+  readonly droppedFragmentIndices: number[];
+  readonly corruptedFragmentIndices: number[];
+  readonly arrivalOrder: number[];
   readonly missingByteRanges: Array<{ readonly start: number; readonly end: number }>;
   readonly isComplete: boolean;
   readonly isTimedOut: boolean;
   readonly reassembledPayload: string | null;
   readonly timerSecondsRemaining: number;
+  readonly icmpTimeExceededSent: boolean;
   readonly logMessages: string[];
 }
 
@@ -426,14 +430,79 @@ export interface BandwidthCalculationResult {
 }
 
 // ========================================================
+// Switch L2, VLAN 802.1Q, Router L3, Gateway & Hierarchical IP
+// ========================================================
+
+export type RoutingScenarioId = 'SAME_VLAN_SWITCH' | 'INTER_VLAN_ROUTER' | 'EXTERNAL_GATEWAY';
+
+export interface VlanDefinition {
+  readonly vlanId: number;
+  readonly name: string;
+  readonly subnetCidr: string;
+  readonly gatewayIp: string;
+  readonly gatewayMac: string;
+  readonly accentClass: string;
+}
+
+export interface SwitchMacTableEntry {
+  readonly mac: string;
+  readonly port: string;
+  readonly vlanId: number;
+  readonly hostLabel: string;
+  readonly mode: 'ACCESS' | 'TRUNK_802_1Q';
+}
+
+export interface RoutingTableEntry {
+  readonly destinationPrefix: string;
+  readonly prefixLength: number;
+  readonly maskDecimal: string;
+  readonly nextHop: string;
+  readonly exitInterface: string;
+  readonly vlanTag?: number;
+  readonly metric: number;
+  readonly protocol: 'CONNECTED' | 'STATIC' | 'OSPF' | 'BGP_DEFAULT';
+}
+
+export interface RoutingJourneyStep {
+  readonly stepNumber: number;
+  readonly equipment: string;
+  readonly osiLayer: OsiLayerNumber;
+  readonly actionTitle: string;
+  readonly explanationFr: string;
+  readonly frameSummary: {
+    readonly srcMac: string;
+    readonly dstMac: string;
+    readonly vlanTag8021q: string;
+    readonly srcIp: string;
+    readonly dstIp: string;
+    readonly ttl: number;
+  };
+}
+
+export interface HierarchicalIpAnalysis {
+  readonly ipAddress: string;
+  readonly prefixLength: number;
+  readonly subnetMask: string;
+  readonly networkAddress: string;
+  readonly broadcastAddress: string;
+  readonly firstUsableHost: string;
+  readonly lastUsableHost: string;
+  readonly usableHostCount: number;
+  readonly ipBinary32: string;
+  readonly networkBitsCount: number;
+  readonly hostBitsCount: number;
+}
+
+// ========================================================
 // Route & Automated Test Suite Types
 // ========================================================
 
 export type AppRoute =
+  | 'routing-vlan'
+  | 'fragmentation'
   | 'tcp-engine'
   | 'errors'
   | 'town-transit'
-  | 'fragmentation'
   | 'osi'
   | 'tests';
 
@@ -441,6 +510,7 @@ export interface TestCaseResult {
   readonly id: string;
   readonly name: string;
   readonly category:
+    | 'ROUTING_VLAN'
     | 'TCP_CUBIC_WINDOW'
     | 'CRC32_PARITY'
     | 'TOWN_INTERCITY'

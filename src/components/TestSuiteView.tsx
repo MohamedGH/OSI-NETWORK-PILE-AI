@@ -22,9 +22,10 @@ export const TestSuiteView: React.FC = () => {
 
   const categories = [
     { id: 'ALL', label: 'Tous les modules' },
+    { id: 'ROUTING_VLAN', label: 'Switch, VLAN & CIDR' },
+    { id: 'IP_FRAGMENTATION', label: 'Fragmentation MTU' },
     { id: 'TCP_CUBIC_WINDOW', label: 'TCP CUBIC & Fenêtre' },
     { id: 'CRC32_PARITY', label: 'CRC32 & Parité' },
-    { id: 'IP_FRAGMENTATION', label: 'Fragmentation MTU' },
     { id: 'TOWN_INTERCITY', label: 'Ville & Inter-Ville' },
     { id: 'OSI_BANDWIDTH', label: 'OSI & Goodput' },
   ];

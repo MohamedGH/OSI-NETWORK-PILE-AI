@@ -1,0 +1,381 @@
+/**
+ * Switch L2, VLAN (IEEE 802.1Q), Router L3, Default Gateway & Hierarchical IPv4 Addressing Engine
+ * Pure functional calculations for CAM/MAC switching, 802.1Q tagging, Longest Prefix Match (LPM), and CIDR.
+ */
+
+import {
+  VlanDefinition,
+  SwitchMacTableEntry,
+  RoutingTableEntry,
+  RoutingJourneyStep,
+  RoutingScenarioId,
+  HierarchicalIpAnalysis,
+} from '../types/network';
+import { clamp, padBinary } from './functional';
+
+export const VLAN_DEFINITIONS: VlanDefinition[] = [
+  {
+    vlanId: 10,
+    name: 'VLAN 10 · Comptabilité',
+    subnetCidr: '192.168.10.0/24',
+    gatewayIp: '192.168.10.1',
+    gatewayMac: '00:1C:73:00:00:10',
+    accentClass: 'sky',
+  },
+  {
+    vlanId: 20,
+    name: 'VLAN 20 · Ingénierie',
+    subnetCidr: '192.168.20.0/24',
+    gatewayIp: '192.168.20.1',
+    gatewayMac: '00:1C:73:00:00:20',
+    accentClass: 'amber',
+  },
+  {
+    vlanId: 30,
+    name: 'VLAN 30 · Serveurs DMZ',
+    subnetCidr: '10.10.30.0/24',
+    gatewayIp: '10.10.30.1',
+    gatewayMac: '00:1C:73:00:00:30',
+    accentClass: 'emerald',
+  },
+];
+
+export const SWITCH_MAC_TABLE: SwitchMacTableEntry[] = [
+  {
+    mac: 'AA:11:22:33:44:01',
+    port: 'Fa0/1',
+    vlanId: 10,
+    hostLabel: 'PC-Compta-1 (192.168.10.10)',
+    mode: 'ACCESS',
+  },
+  {
+    mac: 'AA:11:22:33:44:02',
+    port: 'Fa0/2',
+    vlanId: 10,
+    hostLabel: 'PC-Compta-2 (192.168.10.20)',
+    mode: 'ACCESS',
+  },
+  {
+    mac: 'BB:11:22:33:44:03',
+    port: 'Fa0/3',
+    vlanId: 20,
+    hostLabel: 'PC-Dev-1 (192.168.20.15)',
+    mode: 'ACCESS',
+  },
+  {
+    mac: 'CC:11:22:33:44:04',
+    port: 'Fa0/4',
+    vlanId: 30,
+    hostLabel: 'Serveur-ERP (10.10.30.50)',
+    mode: 'ACCESS',
+  },
+  {
+    mac: '00:1C:73:00:00:10',
+    port: 'Gi0/1 (Trunk 802.1Q)',
+    vlanId: 10,
+    hostLabel: 'Passerelle Routeur Gi0/0.10',
+    mode: 'TRUNK_802_1Q',
+  },
+  {
+    mac: '00:1C:73:00:00:20',
+    port: 'Gi0/1 (Trunk 802.1Q)',
+    vlanId: 20,
+    hostLabel: 'Passerelle Routeur Gi0/0.20',
+    mode: 'TRUNK_802_1Q',
+  },
+  {
+    mac: '00:1C:73:00:00:30',
+    port: 'Gi0/1 (Trunk 802.1Q)',
+    vlanId: 30,
+    hostLabel: 'Passerelle Routeur Gi0/0.30',
+    mode: 'TRUNK_802_1Q',
+  },
+];
+
+export const ROUTER_TABLE: RoutingTableEntry[] = [
+  {
+    destinationPrefix: '192.168.10.0',
+    prefixLength: 24,
+    maskDecimal: '255.255.255.0',
+    nextHop: 'Direct (Connecté)',
+    exitInterface: 'Gi0/0.10',
+    vlanTag: 10,
+    metric: 0,
+    protocol: 'CONNECTED',
+  },
+  {
+    destinationPrefix: '192.168.20.0',
+    prefixLength: 24,
+    maskDecimal: '255.255.255.0',
+    nextHop: 'Direct (Connecté)',
+    exitInterface: 'Gi0/0.20',
+    vlanTag: 20,
+    metric: 0,
+    protocol: 'CONNECTED',
+  },
+  {
+    destinationPrefix: '10.10.30.0',
+    prefixLength: 24,
+    maskDecimal: '255.255.255.0',
+    nextHop: 'Direct (Connecté)',
+    exitInterface: 'Gi0/0.30',
+    vlanTag: 30,
+    metric: 0,
+    protocol: 'CONNECTED',
+  },
+  {
+    destinationPrefix: '10.10.0.0',
+    prefixLength: 16,
+    maskDecimal: '255.255.0.0',
+    nextHop: '172.16.0.2',
+    exitInterface: 'Gi0/1 (Campus)',
+    metric: 20,
+    protocol: 'OSPF',
+  },
+  {
+    destinationPrefix: '0.0.0.0',
+    prefixLength: 0,
+    maskDecimal: '0.0.0.0',
+    nextHop: '203.0.113.1 (FAI)',
+    exitInterface: 'Gi0/2 (WAN)',
+    metric: 100,
+    protocol: 'BGP_DEFAULT',
+  },
+];
+
+export const getRoutingScenarioSteps = (scenario: RoutingScenarioId): RoutingJourneyStep[] => {
+  if (scenario === 'SAME_VLAN_SWITCH') {
+    return [
+      {
+        stepNumber: 1,
+        equipment: 'PC-Compta-1 (Source)',
+        osiLayer: 3,
+        actionTitle: 'Test du masque /24 : Même sous-réseau détecté',
+        explanationFr:
+          'PC-Compta-1 (192.168.10.10/24) compare son préfixe avec la cible 192.168.10.20. Les 24 premiers bits sont identiques : la destination est locale. Il n’utilise PAS sa passerelle par défaut.',
+        frameSummary: {
+          srcMac: 'AA:11:22:33:44:01',
+          dstMac: 'AA:11:22:33:44:02',
+          vlanTag8021q: 'Non étiqueté (Port Access VLAN 10)',
+          srcIp: '192.168.10.10',
+          dstIp: '192.168.10.20',
+          ttl: 64,
+        },
+      },
+      {
+        stepNumber: 2,
+        equipment: 'Switch L2 (Port Fa0/1 -> Fa0/2)',
+        osiLayer: 2,
+        actionTitle: 'Commutation matérielle sur Table MAC (CAM)',
+        explanationFr:
+          'Le Switch lit uniquement l’adresse MAC de destination (AA:11:22:33:44:02) et vérifie que le port Fa0/2 appartient au même VLAN 10. Il transfère la trame sans toucher aux adresses IP ni au TTL.',
+        frameSummary: {
+          srcMac: 'AA:11:22:33:44:01',
+          dstMac: 'AA:11:22:33:44:02',
+          vlanTag8021q: 'VLAN 10 interne (isolé des VLAN 20 et 30)',
+          srcIp: '192.168.10.10',
+          dstIp: '192.168.10.20',
+          ttl: 64,
+        },
+      },
+      {
+        stepNumber: 3,
+        equipment: 'PC-Compta-2 (Destination)',
+        osiLayer: 2,
+        actionTitle: 'Livraison directe sans passage par le Routeur',
+        explanationFr:
+          'PC-Compta-2 vérifie le FCS CRC32 de la trame, valide sa propre adresse MAC et remonte le paquet IP à sa pile TCP/IP. Le routeur n’a jamais été sollicité.',
+        frameSummary: {
+          srcMac: 'AA:11:22:33:44:01',
+          dstMac: 'AA:11:22:33:44:02',
+          vlanTag8021q: 'Non étiqueté (Port Access VLAN 10)',
+          srcIp: '192.168.10.10',
+          dstIp: '192.168.10.20',
+          ttl: 64,
+        },
+      },
+    ];
+  }
+
+  if (scenario === 'INTER_VLAN_ROUTER') {
+    return [
+      {
+        stepNumber: 1,
+        equipment: 'PC-Compta-1 (VLAN 10)',
+        osiLayer: 3,
+        actionTitle: 'Réseau distant -> Envoi vers la Passerelle (Gateway)',
+        explanationFr:
+          'La cible 10.10.30.50 est hors du préfixe 192.168.10.0/24. PC-Compta-1 conserve l’IP finale 10.10.30.50, mais met comme MAC de destination celle de sa PASSERELLE par défaut (192.168.10.1 -> 00:1C:73:00:00:10).',
+        frameSummary: {
+          srcMac: 'AA:11:22:33:44:01',
+          dstMac: '00:1C:73:00:00:10 (Passerelle)',
+          vlanTag8021q: 'Non étiqueté (Access VLAN 10)',
+          srcIp: '192.168.10.10',
+          dstIp: '10.10.30.50',
+          ttl: 64,
+        },
+      },
+      {
+        stepNumber: 2,
+        equipment: 'Switch L2 -> Lien Trunk Gi0/1 (IEEE 802.1Q)',
+        osiLayer: 2,
+        actionTitle: 'Insertion du Tag IEEE 802.1Q (VID = 10)',
+        explanationFr:
+          'Le Switch ne peut pas faire communiquer le VLAN 10 et le VLAN 30 directement (isolation L2). Il ajoute une étiquette 802.1Q de 4 octets (TPID 0x8100, VID=10) et envoie la trame sur le port Trunk vers le Routeur.',
+        frameSummary: {
+          srcMac: 'AA:11:22:33:44:01',
+          dstMac: '00:1C:73:00:00:10 (Passerelle)',
+          vlanTag8021q: '0x8100 · VID = 10 (Trunk 802.1Q)',
+          srcIp: '192.168.10.10',
+          dstIp: '10.10.30.50',
+          ttl: 64,
+        },
+      },
+      {
+        stepNumber: 3,
+        equipment: 'Routeur L3 (Router-on-a-Stick)',
+        osiLayer: 3,
+        actionTitle: 'Routage Inter-VLAN, Décrément TTL & Réécriture MAC',
+        explanationFr:
+          'Le Routeur retire le tag VLAN 10, consulte sa table de routage (10.10.30.0/24 -> Gi0/0.30), décrémente le TTL (64 -> 63), réécrit les MAC (Src = Passerelle VLAN 30, Dst = Serveur-ERP) et appose le tag VLAN 30.',
+        frameSummary: {
+          srcMac: '00:1C:73:00:00:30 (Routeur .30)',
+          dstMac: 'CC:11:22:33:44:04 (Serveur)',
+          vlanTag8021q: '0x8100 · VID = 30 (Trunk 802.1Q)',
+          srcIp: '192.168.10.10',
+          dstIp: '10.10.30.50',
+          ttl: 63,
+        },
+      },
+      {
+        stepNumber: 4,
+        equipment: 'Switch L2 (Port Fa0/4) -> Serveur-ERP',
+        osiLayer: 2,
+        actionTitle: 'Retrait du Tag 802.1Q & Livraison VLAN 30',
+        explanationFr:
+          'Le Switch reçoit la trame taguée VID=30 sur son Trunk, retire l’étiquette 802.1Q avant la sortie sur le port Access Fa0/4 et livre le paquet au Serveur-ERP.',
+        frameSummary: {
+          srcMac: '00:1C:73:00:00:30',
+          dstMac: 'CC:11:22:33:44:04',
+          vlanTag8021q: 'Tag retiré (Access VLAN 30)',
+          srcIp: '192.168.10.10',
+          dstIp: '10.10.30.50',
+          ttl: 63,
+        },
+      },
+    ];
+  }
+
+  // EXTERNAL_GATEWAY
+  return [
+    {
+      stepNumber: 1,
+      equipment: 'PC-Compta-1 (VLAN 10)',
+      osiLayer: 3,
+      actionTitle: 'Destination Internet (8.8.8.8) -> Vers la Passerelle',
+      explanationFr:
+        '8.8.8.8 est à l’extérieur du LAN 192.168.10.0/24. Le PC remet la trame à sa passerelle locale (192.168.10.1). L’adresse IP de destination reste toujours 8.8.8.8 de bout en bout.',
+      frameSummary: {
+        srcMac: 'AA:11:22:33:44:01',
+        dstMac: '00:1C:73:00:00:10 (Passerelle)',
+        vlanTag8021q: 'Access VLAN 10 -> Trunk VID=10',
+        srcIp: '192.168.10.10',
+        dstIp: '8.8.8.8',
+        ttl: 64,
+      },
+    },
+    {
+      stepNumber: 2,
+      equipment: 'Routeur L3 (Passerelle d’entreprise)',
+      osiLayer: 3,
+      actionTitle: 'Route par défaut 0.0.0.0/0 (Gateway of Last Resort)',
+      explanationFr:
+        'Aucun préfixe /24 ou /16 ne correspond à 8.8.8.8. Le Routeur applique la route par défaut 0.0.0.0/0 vers le routeur FAI (203.0.113.1), décrémente le TTL (64 -> 63) et applique souvent du NAT source.',
+      frameSummary: {
+        srcMac: '00:1C:73:FF:00:02 (WAN)',
+        dstMac: 'DE:AD:BE:EF:00:01 (Routeur FAI)',
+        vlanTag8021q: 'Interface WAN Gi0/2',
+        srcIp: '203.0.113.45 (après NAT) / 192.168.10.10',
+        dstIp: '8.8.8.8',
+        ttl: 63,
+      },
+    },
+  ];
+};
+
+// ========================================================
+// Hierarchical IPv4 & Longest Prefix Match Utilities
+// ========================================================
+
+export const ipToUint32 = (ip: string): number | null => {
+  const parts = ip.trim().split('.');
+  if (parts.length !== 4) return null;
+  let result = 0;
+  for (const part of parts) {
+    if (!/^\d+$/.test(part)) return null;
+    const n = Number(part);
+    if (n < 0 || n > 255) return null;
+    result = ((result << 8) | n) >>> 0;
+  }
+  return result;
+};
+
+export const uint32ToIp = (num: number): string =>
+  [
+    (num >>> 24) & 0xff,
+    (num >>> 16) & 0xff,
+    (num >>> 8) & 0xff,
+    num & 0xff,
+  ].join('.');
+
+export const analyzeHierarchicalIp = (ipStr: string, prefixLen: number): HierarchicalIpAnalysis => {
+  const safePrefix = clamp(Math.round(prefixLen), 8, 30);
+  const ipNum = ipToUint32(ipStr) ?? (ipToUint32('192.168.10.42') as number);
+  const maskNum = safePrefix === 0 ? 0 : (0xffffffff << (32 - safePrefix)) >>> 0;
+  const networkNum = (ipNum & maskNum) >>> 0;
+  const broadcastNum = (networkNum | (~maskNum >>> 0)) >>> 0;
+  const hostBits = 32 - safePrefix;
+  const usableHostCount = Math.max(0, Math.pow(2, hostBits) - 2);
+
+  return {
+    ipAddress: uint32ToIp(ipNum),
+    prefixLength: safePrefix,
+    subnetMask: uint32ToIp(maskNum),
+    networkAddress: uint32ToIp(networkNum),
+    broadcastAddress: uint32ToIp(broadcastNum),
+    firstUsableHost: uint32ToIp((networkNum + 1) >>> 0),
+    lastUsableHost: uint32ToIp((broadcastNum - 1) >>> 0),
+    usableHostCount,
+    ipBinary32: padBinary(ipNum, 32),
+    networkBitsCount: safePrefix,
+    hostBitsCount: hostBits,
+  };
+};
+
+/**
+ * Finds the winning route using Longest Prefix Match (LPM)
+ */
+export const findLongestPrefixMatch = (
+  targetIpStr: string,
+  table: RoutingTableEntry[] = ROUTER_TABLE
+): RoutingTableEntry | null => {
+  const targetNum = ipToUint32(targetIpStr);
+  if (targetNum === null) return null;
+
+  let bestMatch: RoutingTableEntry | null = null;
+  let bestPrefix = -1;
+
+  for (const entry of table) {
+    const netNum = ipToUint32(entry.destinationPrefix);
+    if (netNum === null) continue;
+    const maskNum = entry.prefixLength === 0 ? 0 : (0xffffffff << (32 - entry.prefixLength)) >>> 0;
+    if (((targetNum & maskNum) >>> 0) === ((netNum & maskNum) >>> 0)) {
+      if (entry.prefixLength > bestPrefix) {
+        bestPrefix = entry.prefixLength;
+        bestMatch = entry;
+      }
+    }
+  }
+
+  return bestMatch;
+};
