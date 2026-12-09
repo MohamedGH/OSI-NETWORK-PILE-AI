@@ -102,6 +102,7 @@ export const ROUTER_TABLE: RoutingTableEntry[] = [
     nextHop: 'Direct (Connecté)',
     exitInterface: 'Gi0/0.10',
     vlanTag: 10,
+    adminDistance: 0,
     metric: 0,
     protocol: 'CONNECTED',
   },
@@ -112,6 +113,7 @@ export const ROUTER_TABLE: RoutingTableEntry[] = [
     nextHop: 'Direct (Connecté)',
     exitInterface: 'Gi0/0.20',
     vlanTag: 20,
+    adminDistance: 0,
     metric: 0,
     protocol: 'CONNECTED',
   },
@@ -122,6 +124,7 @@ export const ROUTER_TABLE: RoutingTableEntry[] = [
     nextHop: 'Direct (Connecté)',
     exitInterface: 'Gi0/0.30',
     vlanTag: 30,
+    adminDistance: 0,
     metric: 0,
     protocol: 'CONNECTED',
   },
@@ -131,6 +134,7 @@ export const ROUTER_TABLE: RoutingTableEntry[] = [
     maskDecimal: '255.255.0.0',
     nextHop: '172.16.0.2',
     exitInterface: 'Gi0/1 (Campus)',
+    adminDistance: 110,
     metric: 20,
     protocol: 'OSPF',
   },
@@ -140,8 +144,213 @@ export const ROUTER_TABLE: RoutingTableEntry[] = [
     maskDecimal: '0.0.0.0',
     nextHop: '203.0.113.1 (FAI)',
     exitInterface: 'Gi0/2 (WAN)',
+    adminDistance: 20,
     metric: 100,
     protocol: 'BGP_DEFAULT',
+  },
+];
+
+export interface AdminDistanceRefItem {
+  readonly source: string;
+  readonly defaultAd: number;
+  readonly metricUnit: string;
+  readonly reliabilityNote: string;
+}
+
+export const ADMINISTRATIVE_DISTANCE_REFERENCE: AdminDistanceRefItem[] = [
+  {
+    source: 'Interface Connectée (C)',
+    defaultAd: 0,
+    metricUnit: '0 (Direct)',
+    reliabilityNote: 'Sous-réseau physique ou SVI directement porté par le routeur : fiabilité absolue.',
+  },
+  {
+    source: 'Route Statique (S)',
+    defaultAd: 1,
+    metricUnit: '0 (ou N/A)',
+    reliabilityNote: 'Saisie manuellement par l’administrateur (modifiable jusqu’à 254 pour faire une route flottante).',
+  },
+  {
+    source: 'eBGP (BGP externe)',
+    defaultAd: 20,
+    metricUnit: 'AS-Path / MED',
+    reliabilityNote: 'Routes apprises d’un autre Système Autonome (opérateur / FAI).',
+  },
+  {
+    source: 'EIGRP (Interne)',
+    defaultAd: 90,
+    metricUnit: 'Bande passante + Délai',
+    reliabilityNote: 'Protocole hybride avancé à convergence rapide.',
+  },
+  {
+    source: 'OSPF (O)',
+    defaultAd: 110,
+    metricUnit: 'Coût = RefBW / Débit',
+    reliabilityNote: 'État de lien (Dijkstra SPF) : plus le débit est élevé, plus la métrique est basse.',
+  },
+  {
+    source: 'RIP (R)',
+    defaultAd: 120,
+    metricUnit: 'Nombre de sauts (max 15)',
+    reliabilityNote: 'Vecteur de distance historique : ignore le débit des liens.',
+  },
+  {
+    source: 'iBGP (BGP interne)',
+    defaultAd: 200,
+    metricUnit: 'Local-Pref / MED',
+    reliabilityNote: 'Volontairement moins prioritaire qu’OSPF pour éviter les boucles internes.',
+  },
+];
+
+export type TieBreakScenarioId =
+  | 'PROTOCOL_AD_CONFLICT'
+  | 'SAME_OSPF_METRIC'
+  | 'ECMP_EQUAL_COST'
+  | 'FLOATING_STATIC';
+
+export interface TieBreakScenarioPreset {
+  readonly id: TieBreakScenarioId;
+  readonly label: string;
+  readonly targetIp: string;
+  readonly summaryFr: string;
+  readonly entries: RoutingTableEntry[];
+}
+
+export const TIE_BREAK_SCENARIOS: TieBreakScenarioPreset[] = [
+  {
+    id: 'PROTOCOL_AD_CONFLICT',
+    label: '1. Conflit de protocoles (AD gagne)',
+    targetIp: '172.20.40.15',
+    summaryFr:
+      'Trois protocoles annoncent exactement le même préfixe 172.20.40.0/24. Même si RIP affiche une métrique de 1 (< 10 d’OSPF), la comparaison s’arrête à la Distance Administrative : la route Statique (AD 1) bat OSPF (AD 110) et RIP (AD 120).',
+    entries: [
+      {
+        destinationPrefix: '172.20.40.0',
+        prefixLength: 24,
+        maskDecimal: '255.255.255.0',
+        nextHop: '10.0.0.10 (Routeur RIP)',
+        exitInterface: 'Gi0/3 (Ancien WAN)',
+        adminDistance: 120,
+        metric: 1,
+        protocol: 'RIP',
+        note: 'Métrique 1 faible mais AD 120 trop élevée',
+      },
+      {
+        destinationPrefix: '172.20.40.0',
+        prefixLength: 24,
+        maskDecimal: '255.255.255.0',
+        nextHop: '10.0.0.6 (Cœur OSPF)',
+        exitInterface: 'Gi0/1 (Fibre 10G)',
+        adminDistance: 110,
+        metric: 10,
+        protocol: 'OSPF',
+        note: 'OSPF fiable (AD 110) mais battu par Statique',
+      },
+      {
+        destinationPrefix: '172.20.40.0',
+        prefixLength: 24,
+        maskDecimal: '255.255.255.0',
+        nextHop: '10.0.0.2 (Passerelle Statique)',
+        exitInterface: 'Gi0/0 (Lien Direct)',
+        adminDistance: 1,
+        metric: 0,
+        protocol: 'STATIC',
+        note: 'Gagne par AD minimale (1 < 110 < 120)',
+      },
+    ],
+  },
+  {
+    id: 'SAME_OSPF_METRIC',
+    label: '2. Même AD OSPF (Métrique départage)',
+    targetIp: '172.20.40.15',
+    summaryFr:
+      'Les deux routes proviennent du même protocole OSPF (même préfixe /24 et même AD = 110). En cas d’égalité d’AD, le routeur compare la métrique (coût) : le lien Fibre 10 Gbps (coût 10) bat le lien secours 1 Gbps (coût 100).',
+    entries: [
+      {
+        destinationPrefix: '172.20.40.0',
+        prefixLength: 24,
+        maskDecimal: '255.255.255.0',
+        nextHop: '10.0.2.2 (Lien Secours 1G)',
+        exitInterface: 'Gi0/2',
+        adminDistance: 110,
+        metric: 100,
+        protocol: 'OSPF',
+        note: 'Même AD 110, mais coût OSPF 100 plus lent',
+      },
+      {
+        destinationPrefix: '172.20.40.0',
+        prefixLength: 24,
+        maskDecimal: '255.255.255.0',
+        nextHop: '10.0.1.2 (Lien Fibre 10G)',
+        exitInterface: 'Gi0/1',
+        adminDistance: 110,
+        metric: 10,
+        protocol: 'OSPF',
+        note: 'Gagne à AD égale grâce à la métrique la plus basse (10 < 100)',
+      },
+    ],
+  },
+  {
+    id: 'ECMP_EQUAL_COST',
+    label: '3. Égalité Totale (ECMP Load-Balancing)',
+    targetIp: '172.20.40.15',
+    summaryFr:
+      'Même préfixe (/24), même Distance Administrative (110) et même métrique (20). Aucun chemin ne domine : le routeur installe les deux routes simultanément dans sa table FIB (ECMP) et répartit les flux (hachage 5-tuple) sans créer de désordre.',
+    entries: [
+      {
+        destinationPrefix: '172.20.40.0',
+        prefixLength: 24,
+        maskDecimal: '255.255.255.0',
+        nextHop: '10.0.1.2 (Lien A 10G)',
+        exitInterface: 'Gi0/1',
+        adminDistance: 110,
+        metric: 20,
+        protocol: 'OSPF',
+        note: 'Actif en parallèle (ECMP Flux #1)',
+      },
+      {
+        destinationPrefix: '172.20.40.0',
+        prefixLength: 24,
+        maskDecimal: '255.255.255.0',
+        nextHop: '10.0.2.2 (Lien B 10G)',
+        exitInterface: 'Gi0/2',
+        adminDistance: 110,
+        metric: 20,
+        protocol: 'OSPF',
+        note: 'Actif en parallèle (ECMP Flux #2)',
+      },
+    ],
+  },
+  {
+    id: 'FLOATING_STATIC',
+    label: '4. Route Statique Flottante (Backup AD 200)',
+    targetIp: '172.20.40.15',
+    summaryFr:
+      'Une route statique classique (AD 1) écraserait toujours OSPF (AD 110). En réglant manuellement son AD à 200 (route flottante), elle reste cachée en secours derrière OSPF tant que la fibre principale est active, et bascule automatiquement en cas de panne OSPF.',
+    entries: [
+      {
+        destinationPrefix: '172.20.40.0',
+        prefixLength: 24,
+        maskDecimal: '255.255.255.0',
+        nextHop: '10.0.1.2 (Fibre Primaire OSPF)',
+        exitInterface: 'Gi0/1',
+        adminDistance: 110,
+        metric: 50,
+        protocol: 'OSPF',
+        note: 'Active en temps normal (AD 110 < 200)',
+      },
+      {
+        destinationPrefix: '172.20.40.0',
+        prefixLength: 24,
+        maskDecimal: '255.255.255.0',
+        nextHop: '198.51.100.2 (Tunnel 4G/Backup)',
+        exitInterface: 'Tun0',
+        adminDistance: 200,
+        metric: 0,
+        protocol: 'STATIC',
+        note: 'Route flottante (AD relevée à 200) en veille passive',
+      },
+    ],
   },
 ];
 
@@ -552,7 +761,19 @@ export const analyzeHierarchicalIp = (ipStr: string, prefixLen: number): Hierarc
 };
 
 /**
- * Finds the winning route using Longest Prefix Match (LPM)
+ * Compares two matching routes using router precedence:
+ * 1) Longest Prefix Match (highest prefixLength)
+ * 2) Lowest Administrative Distance (protocol trust)
+ * 3) Lowest Metric (path cost)
+ */
+const compareRoutePriority = (a: RoutingTableEntry, b: RoutingTableEntry): number => {
+  if (a.prefixLength !== b.prefixLength) return b.prefixLength - a.prefixLength;
+  if (a.adminDistance !== b.adminDistance) return a.adminDistance - b.adminDistance;
+  return a.metric - b.metric;
+};
+
+/**
+ * Finds the winning route using LPM -> Administrative Distance -> Metric
  */
 export const findLongestPrefixMatch = (
   targetIpStr: string,
@@ -561,22 +782,20 @@ export const findLongestPrefixMatch = (
   const targetNum = ipToUint32(targetIpStr);
   if (targetNum === null) return null;
 
-  let bestMatch: RoutingTableEntry | null = null;
-  let bestPrefix = -1;
+  const matching: RoutingTableEntry[] = [];
 
   for (const entry of table) {
     const netNum = ipToUint32(entry.destinationPrefix);
     if (netNum === null) continue;
     const maskNum = entry.prefixLength === 0 ? 0 : (0xffffffff << (32 - entry.prefixLength)) >>> 0;
     if (((targetNum & maskNum) >>> 0) === ((netNum & maskNum) >>> 0)) {
-      if (entry.prefixLength > bestPrefix) {
-        bestPrefix = entry.prefixLength;
-        bestMatch = entry;
-      }
+      matching.push(entry);
     }
   }
 
-  return bestMatch;
+  if (matching.length === 0) return null;
+  matching.sort(compareRoutePriority);
+  return matching[0];
 };
 
 export interface RoutingLookupCandidate {
@@ -586,16 +805,22 @@ export interface RoutingLookupCandidate {
   readonly isWinner: boolean;
 }
 
+export type TieBreakCriterion = 'NONE' | 'LPM_ONLY' | 'ADMIN_DISTANCE' | 'METRIC' | 'ECMP';
+
 export interface RoutingLookupEvaluation {
   readonly validIp: boolean;
   readonly normalizedIp: string;
   readonly candidates: RoutingLookupCandidate[];
   readonly winningRoute: RoutingTableEntry | null;
+  readonly winningRoutes: RoutingTableEntry[];
   readonly matchingCount: number;
+  readonly tieBreakCriterion: TieBreakCriterion;
+  readonly isEcmp: boolean;
 }
 
 /**
- * Evaluates every routing table entry against a destination IP (showing bitwise AND results + LPM winner)
+ * Evaluates every routing table entry against a destination IP:
+ * bitwise AND match + LPM + Administrative Distance + Metric + ECMP detection.
  */
 export const evaluateRoutingTableLookup = (
   targetIpStr: string,
@@ -613,20 +838,57 @@ export const evaluateRoutingTableLookup = (
         isWinner: false,
       })),
       winningRoute: null,
+      winningRoutes: [],
       matchingCount: 0,
+      tieBreakCriterion: 'NONE',
+      isEcmp: false,
     };
   }
 
   const winningRoute = findLongestPrefixMatch(targetIpStr, table);
+
+  const matchingEntries = table.filter(entry => {
+    const netNum = ipToUint32(entry.destinationPrefix) ?? 0;
+    const maskNum = entry.prefixLength === 0 ? 0 : (0xffffffff << (32 - entry.prefixLength)) >>> 0;
+    return ((targetNum & maskNum) >>> 0) === ((netNum & maskNum) >>> 0);
+  });
+
+  const winningRoutes =
+    winningRoute === null
+      ? []
+      : matchingEntries.filter(
+          entry =>
+            entry.prefixLength === winningRoute.prefixLength &&
+            entry.adminDistance === winningRoute.adminDistance &&
+            entry.metric === winningRoute.metric
+        );
+
+  const isEcmp = winningRoutes.length > 1;
+
+  let tieBreakCriterion: TieBreakCriterion = 'NONE';
+  if (winningRoute !== null) {
+    const sameMaxPrefix = matchingEntries.filter(e => e.prefixLength === winningRoute.prefixLength);
+    if (isEcmp) {
+      tieBreakCriterion = 'ECMP';
+    } else if (sameMaxPrefix.length > 1) {
+      const sameBestAd = sameMaxPrefix.filter(e => e.adminDistance === winningRoute.adminDistance);
+      tieBreakCriterion = sameBestAd.length > 1 ? 'METRIC' : 'ADMIN_DISTANCE';
+    } else {
+      tieBreakCriterion = 'LPM_ONLY';
+    }
+  }
+
   const candidates: RoutingLookupCandidate[] = table.map(entry => {
     const netNum = ipToUint32(entry.destinationPrefix) ?? 0;
     const maskNum = entry.prefixLength === 0 ? 0 : (0xffffffff << (32 - entry.prefixLength)) >>> 0;
     const maskedTargetNum = (targetNum & maskNum) >>> 0;
     const matches = maskedTargetNum === ((netNum & maskNum) >>> 0);
     const isWinner =
+      matches &&
       winningRoute !== null &&
-      winningRoute.destinationPrefix === entry.destinationPrefix &&
-      winningRoute.prefixLength === entry.prefixLength;
+      entry.prefixLength === winningRoute.prefixLength &&
+      entry.adminDistance === winningRoute.adminDistance &&
+      entry.metric === winningRoute.metric;
 
     return {
       entry,
@@ -641,6 +903,9 @@ export const evaluateRoutingTableLookup = (
     normalizedIp: uint32ToIp(targetNum),
     candidates,
     winningRoute,
-    matchingCount: candidates.filter(c => c.matches).length,
+    winningRoutes,
+    matchingCount: matchingEntries.length,
+    tieBreakCriterion,
+    isEcmp,
   };
 };

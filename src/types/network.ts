@@ -498,8 +498,10 @@ export interface RoutingTableEntry {
   readonly nextHop: string;
   readonly exitInterface: string;
   readonly vlanTag?: number;
+  readonly adminDistance: number;
   readonly metric: number;
-  readonly protocol: 'CONNECTED' | 'STATIC' | 'OSPF' | 'BGP_DEFAULT';
+  readonly protocol: 'CONNECTED' | 'STATIC' | 'OSPF' | 'RIP' | 'EIGRP' | 'BGP_DEFAULT';
+  readonly note?: string;
 }
 
 export interface RoutingJourneyStep {

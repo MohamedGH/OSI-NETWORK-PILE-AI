@@ -4,7 +4,7 @@
  * default gateway ARP decision, and CIDR hierarchical addressing (Longest Prefix Match).
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
 import { useNetworkStore } from '../store/stateManager';
 import { useErrorManager } from '../errors/errorManager';
@@ -13,6 +13,9 @@ import {
   SWITCH_MAC_TABLE,
   ROUTER_TABLE,
   PUBLIC_WAN_IP,
+  ADMINISTRATIVE_DISTANCE_REFERENCE,
+  TIE_BREAK_SCENARIOS,
+  TieBreakScenarioId,
   getRoutingScenarioSteps,
   analyzeHierarchicalIp,
   evaluateRoutingTableLookup,
@@ -32,10 +35,24 @@ export const RoutingVlanView: React.FC = () => {
     natSessions,
   } = state;
 
+  const [putDefaultRouteFirst, setPutDefaultRouteFirst] = useState(false);
+  const [tieBreakScenarioId, setTieBreakScenarioId] = useState<TieBreakScenarioId>('PROTOCOL_AD_CONFLICT');
+  const [simulateOspfDown, setSimulateOspfDown] = useState(false);
+
   const steps = getRoutingScenarioSteps(routingScenario);
   const currentStep = steps[routingStep - 1] || steps[0];
   const cidrAnalysis = analyzeHierarchicalIp(hierarchicalIpInput, hierarchicalPrefixLen);
-  const lookupEval = evaluateRoutingTableLookup(lpmTargetIp, ROUTER_TABLE);
+
+  const orderedRouterTable = putDefaultRouteFirst ? [...ROUTER_TABLE].reverse() : ROUTER_TABLE;
+  const lookupEval = evaluateRoutingTableLookup(lpmTargetIp, orderedRouterTable);
+
+  const activeTieBreakScenario =
+    TIE_BREAK_SCENARIOS.find(s => s.id === tieBreakScenarioId) || TIE_BREAK_SCENARIOS[0];
+  const tieBreakEntries =
+    tieBreakScenarioId === 'FLOATING_STATIC' && simulateOspfDown
+      ? activeTieBreakScenario.entries.filter(e => e.protocol !== 'OSPF')
+      : activeTieBreakScenario.entries;
+  const tieBreakEval = evaluateRoutingTableLookup(activeTieBreakScenario.targetIp, tieBreakEntries);
 
   const handleScenarioChange = (sc: RoutingScenarioId) => {
     dispatch({ type: 'SET_ROUTING_SCENARIO', payload: sc });
@@ -615,13 +632,25 @@ export const RoutingVlanView: React.FC = () => {
 
           {/* Right 6 Cols: Interactive Routing Table & Longest Prefix Match (LPM) */}
           <div className="lg:col-span-6 bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-4">
-            <div className="space-y-1">
-              <h2 className="text-lg font-bold text-white">
-                Table de Routage L3 &amp; Algorithme Longest Prefix Match
-              </h2>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Pour chaque paquet entrant, le routeur applique le masque de chaque ligne (<code className="text-sky-300">IP &amp; Masque</code>) et sélectionne toujours la route correspondante dont le <strong>préfixe CIDR est le plus long</strong> (<code className="text-emerald-300">/24 &gt; /16 &gt; /0</code>).
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="space-y-1">
+                <h2 className="text-lg font-bold text-white">
+                  Table de Routage L3 &amp; Algorithme Longest Prefix Match
+                </h2>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Contrairement à un pare-feu (ACL), le routeur <strong>ne s’arrête pas à la 1re ligne qui matche</strong> : il teste toutes les lignes (<code className="text-sky-300">IP &amp; Masque</code>) et retient le <strong>préfixe CIDR le plus long</strong> (<code className="text-emerald-300">/24 &gt; /16 &gt; /0</code>).
+                </p>
+              </div>
+              <button
+                onClick={() => setPutDefaultRouteFirst(prev => !prev)}
+                className={`px-2.5 py-1.5 rounded text-[11px] font-medium border transition-colors shrink-0 ${
+                  putDefaultRouteFirst
+                    ? 'bg-amber-950/60 border-amber-600/70 text-amber-200'
+                    : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                }`}
+              >
+                {putDefaultRouteFirst ? 'Ordre normal (/24 en haut)' : 'Mettre 0.0.0.0/0 en 1re ligne'}
+              </button>
             </div>
 
             <div className="flex flex-col sm:flex-row gap-2 sm:items-center justify-between">
@@ -658,7 +687,7 @@ export const RoutingVlanView: React.FC = () => {
                 <thead className="bg-slate-950 text-slate-400 border-b border-slate-800">
                   <tr>
                     <th className="py-2 px-2.5">Préfixe Réseau</th>
-                    <th className="py-2 px-2.5">Proto / Métr.</th>
+                    <th className="py-2 px-2.5">Proto · AD · Mét.</th>
                     <th className="py-2 px-2.5">Sortie &amp; Next-Hop</th>
                     <th className="py-2 px-2.5">Test AND</th>
                   </tr>
@@ -680,10 +709,11 @@ export const RoutingVlanView: React.FC = () => {
                       </td>
                       <td className="py-2 px-2.5 text-[11px]">
                         {entry.protocol === 'CONNECTED'
-                          ? 'C · 0'
+                          ? 'C'
                           : entry.protocol === 'OSPF'
-                          ? `O · ${entry.metric}`
-                          : `B* · ${entry.metric}`}
+                          ? 'O'
+                          : 'B*'}{' '}
+                        · AD {entry.adminDistance} · {entry.metric}
                       </td>
                       <td className="py-2 px-2.5 text-[11px]">
                         <div>{entry.exitInterface}</div>
@@ -702,19 +732,177 @@ export const RoutingVlanView: React.FC = () => {
               </table>
             </div>
 
-            <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300 leading-relaxed">
+            <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300 leading-relaxed space-y-1">
               {lookupEval.validIp && lookupEval.winningRoute ? (
                 <>
-                  <strong>Décision pour {lookupEval.normalizedIp} :</strong> {lookupEval.matchingCount} route(s) correspondent au test binaire. Le routeur retient{' '}
-                  <code className="font-mono text-emerald-300">
-                    {lookupEval.winningRoute.destinationPrefix}/{lookupEval.winningRoute.prefixLength}
-                  </code>{' '}
-                  car son masque /{lookupEval.winningRoute.prefixLength} est le plus spécifique → envoi sur{' '}
-                  <code className="font-mono text-sky-300">{lookupEval.winningRoute.exitInterface}</code> ({lookupEval.winningRoute.nextHop}).
+                  <div>
+                    <strong>Décision pour {lookupEval.normalizedIp} :</strong> {lookupEval.matchingCount} route(s) correspondent au test binaire. Le routeur retient{' '}
+                    <code className="font-mono text-emerald-300">
+                      {lookupEval.winningRoute.destinationPrefix}/{lookupEval.winningRoute.prefixLength}
+                    </code>{' '}
+                    car son masque /{lookupEval.winningRoute.prefixLength} est le plus spécifique → envoi sur{' '}
+                    <code className="font-mono text-sky-300">{lookupEval.winningRoute.exitInterface}</code> ({lookupEval.winningRoute.nextHop}).
+                  </div>
+                  {putDefaultRouteFirst && (
+                    <div className="text-amber-300">
+                      Même placée en 1re ligne, <code className="font-mono">0.0.0.0/0</code> ne bloque jamais une route plus spécifique (/16 ou /24).
+                    </div>
+                  )}
                 </>
               ) : (
                 <span className="text-rose-300">▲ Saisissez une adresse IPv4 valide (ex. 10.10.30.50).</span>
               )}
+            </div>
+          </div>
+        </div>
+
+        {/* SECTION 3B: Equal-Prefix Tie-Break Simulator (Administrative Distance -> Metric -> ECMP) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left 7 Cols: Interactive Tie-Break Scenarios */}
+          <div className="lg:col-span-7 bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="space-y-1">
+              <h3 className="text-base font-bold text-white">
+                En cas d’égalité exacte de préfixe (/N identique) : Distance Administrative → Métrique → ECMP
+              </h3>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Lorsque plusieurs chemins annoncent exactement le <strong>même préfixe réseau</strong> (ex. <code className="font-mono text-sky-300">172.20.40.0/24</code>), le Longest Prefix Match ne suffit plus. Le routeur applique strictement l’ordre suivant :{' '}
+                <strong>① Plus faible Distance Administrative (AD)</strong> → <strong>② Plus faible Métrique</strong> → <strong>③ Partage ECMP</strong> si égalité totale.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {TIE_BREAK_SCENARIOS.map(sc => (
+                <button
+                  key={sc.id}
+                  onClick={() => {
+                    setTieBreakScenarioId(sc.id);
+                    setSimulateOspfDown(false);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                    tieBreakScenarioId === sc.id
+                      ? 'bg-sky-600 text-white border-sky-500'
+                      : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+                  }`}
+                >
+                  {sc.label}
+                </button>
+              ))}
+            </div>
+
+            {tieBreakScenarioId === 'FLOATING_STATIC' && (
+              <div className="flex items-center justify-between gap-3 p-3 rounded-lg bg-slate-950 border border-slate-800 text-xs">
+                <span className="text-slate-300">
+                  État de la fibre principale OSPF (<code className="font-mono text-sky-300">AD 110</code>) :{' '}
+                  <strong className={simulateOspfDown ? 'text-rose-400' : 'text-emerald-400'}>
+                    {simulateOspfDown ? 'Lien coupé (OSPF retiré)' : 'Fibre active'}
+                  </strong>
+                </span>
+                <button
+                  onClick={() => setSimulateOspfDown(prev => !prev)}
+                  className={`px-3 py-1.5 rounded text-xs font-semibold border transition-colors shrink-0 ${
+                    simulateOspfDown
+                      ? 'bg-emerald-950/60 border-emerald-600 text-emerald-200'
+                      : 'bg-rose-950/60 border-rose-700 text-rose-200'
+                  }`}
+                >
+                  {simulateOspfDown ? 'Rétablir fibre OSPF' : 'Simuler panne fibre OSPF'}
+                </button>
+              </div>
+            )}
+
+            <div className="overflow-x-auto border border-slate-800 rounded-lg">
+              <table className="w-full text-left border-collapse text-xs font-mono tabular-nums">
+                <thead className="bg-slate-950 text-slate-400 border-b border-slate-800">
+                  <tr>
+                    <th className="py-2 px-2.5">Préfixe</th>
+                    <th className="py-2 px-2.5">Protocole</th>
+                    <th className="py-2 px-2.5">AD (Fiabilité)</th>
+                    <th className="py-2 px-2.5">Métrique (Coût)</th>
+                    <th className="py-2 px-2.5">Sortie &amp; Décision</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60 bg-slate-950/40">
+                  {tieBreakEval.candidates.map(({ entry, isWinner }, idx) => (
+                    <tr
+                      key={`${entry.protocol}-${entry.nextHop}-${idx}`}
+                      className={isWinner ? 'bg-emerald-950/45 text-emerald-300 font-semibold' : 'text-slate-400'}
+                    >
+                      <td className="py-2 px-2.5">
+                        {entry.destinationPrefix}/{entry.prefixLength}
+                      </td>
+                      <td className="py-2 px-2.5">{entry.protocol}</td>
+                      <td className="py-2 px-2.5">AD = {entry.adminDistance}</td>
+                      <td className="py-2 px-2.5">{entry.metric}</td>
+                      <td className="py-2 px-2.5 font-sans text-[11px]">
+                        <div className="font-mono">
+                          {isWinner
+                            ? tieBreakEval.isEcmp
+                              ? '● ECMP ACTIF (Égalité)'
+                              : '● ROUTE INSTALLÉE'
+                            : '✗ Non retenue (RIB backup)'}
+                        </div>
+                        <div className="text-slate-400 font-normal">
+                          {entry.exitInterface} · {entry.note}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 leading-relaxed space-y-1">
+              <div>{activeTieBreakScenario.summaryFr}</div>
+              <div className="text-sky-300 font-mono text-[11px]">
+                Critère décisif appliqué pour {tieBreakEval.normalizedIp} :{' '}
+                {tieBreakEval.tieBreakCriterion === 'ADMIN_DISTANCE'
+                  ? `Distance Administrative minimale (AD = ${tieBreakEval.winningRoute?.adminDistance}) — la métrique n’est pas comparée entre protocoles différents.`
+                  : tieBreakEval.tieBreakCriterion === 'METRIC'
+                  ? `Égalité d’AD (${tieBreakEval.winningRoute?.adminDistance}) → départage par métrique minimale (${tieBreakEval.winningRoute?.metric}).`
+                  : tieBreakEval.tieBreakCriterion === 'ECMP'
+                  ? `Égalité parfaite (/24, AD ${tieBreakEval.winningRoute?.adminDistance}, Métrique ${tieBreakEval.winningRoute?.metric}) → ${tieBreakEval.winningRoutes.length} chemins actifs simultanément (ECMP).`
+                  : `Seule route active restante (AD = ${tieBreakEval.winningRoute?.adminDistance}).`}
+              </div>
+            </div>
+          </div>
+
+          {/* Right 5 Cols: Administrative Distance Official Scale & Rules */}
+          <div className="lg:col-span-5 bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="space-y-1">
+              <h3 className="text-base font-bold text-white">
+                Barème des Distances Administratives (AD)
+              </h3>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                La métrique dépend de chaque protocole (sauts RIP ≠ coût OSPF) : on ne peut donc jamais comparer deux métriques de protocoles différents. L’<strong>AD</strong> (0 à 255) tranche d’abord la fiabilité de la source.
+              </p>
+            </div>
+
+            <div className="overflow-x-auto border border-slate-800 rounded-lg">
+              <table className="w-full text-left border-collapse text-xs tabular-nums">
+                <thead className="bg-slate-950 text-slate-400 border-b border-slate-800">
+                  <tr>
+                    <th className="py-2 px-2.5">Source / Protocole</th>
+                    <th className="py-2 px-2.5 font-mono">AD</th>
+                    <th className="py-2 px-2.5">Unité de métrique</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60 bg-slate-950/40 text-slate-300">
+                  {ADMINISTRATIVE_DISTANCE_REFERENCE.map(item => (
+                    <tr key={item.source}>
+                      <td className="py-2 px-2.5 font-semibold text-white">{item.source}</td>
+                      <td className="py-2 px-2.5 font-mono text-sky-300 font-bold">{item.defaultAd}</td>
+                      <td className="py-2 px-2.5 text-[11px] text-slate-400">{item.metricUnit}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-1.5 text-xs text-slate-300 leading-relaxed">
+              <div className="font-semibold text-amber-300">À retenir : Pourquoi AD passe toujours avant la métrique ?</div>
+              <p>
+                RIP compte en nombre de sauts (ex. <code className="font-mono">métrique = 2</code>), tandis qu’OSPF additionne des coûts inversement proportionnels à la bande passante (ex. <code className="font-mono">métrique = 20</code> sur fibre 10 Gbps). Comparer <code className="font-mono">2 &lt; 20</code> n’aurait aucun sens : l’AD (<code className="font-mono">110 &lt; 120</code>) donne donc la priorité à OSPF.
+              </p>
             </div>
           </div>
         </div>

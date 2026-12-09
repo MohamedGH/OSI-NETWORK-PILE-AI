@@ -28,6 +28,7 @@ import {
 } from '../utils/ipFragmentationEngine';
 import {
   ROUTER_TABLE,
+  TIE_BREAK_SCENARIOS,
   analyzeHierarchicalIp,
   findLongestPrefixMatch,
   getRoutingScenarioSteps,
@@ -313,6 +314,46 @@ export const runAutomatedTestSuite = (): TestSuiteReport => {
     '3 matches (/24, /16, /0), gagnante /24',
     `${evalLookup.matchingCount} matches, gagnante /${evalLookup.winningRoute?.prefixLength}`,
     'Prouve la résolution ET binaire suivie de l’élection du préfixe le plus long'
+  );
+
+  const reversedEval = evaluateRoutingTableLookup('10.10.30.50', [...ROUTER_TABLE].reverse());
+  addTest(
+    'rv-07',
+    'LPM indépendant de l’ordre des lignes : 0.0.0.0/0 en 1re ligne perd toujours face à /24',
+    'ROUTING_VLAN',
+    reversedEval.winningRoute?.prefixLength === 24 && reversedEval.winningRoute?.destinationPrefix === '10.10.30.0',
+    '10.10.30.0/24 gagnante même en dernière ligne',
+    `${reversedEval.winningRoute?.destinationPrefix}/${reversedEval.winningRoute?.prefixLength}`,
+    'Contrairement à une ACL, une table de routage ne s’arrête jamais à la première ligne correspondante'
+  );
+
+  const adConflictScenario = TIE_BREAK_SCENARIOS.find(s => s.id === 'PROTOCOL_AD_CONFLICT')!;
+  const adEval = evaluateRoutingTableLookup(adConflictScenario.targetIp, adConflictScenario.entries);
+  addTest(
+    'rv-08',
+    'Égalité de préfixe (/24) : Distance Administrative (STATIC AD=1) bat RIP (métrique 1, AD=120) et OSPF (AD=110)',
+    'ROUTING_VLAN',
+    adEval.winningRoute?.protocol === 'STATIC' && adEval.tieBreakCriterion === 'ADMIN_DISTANCE',
+    'STATIC (AD 1) via ADMIN_DISTANCE',
+    `${adEval.winningRoute?.protocol} (AD ${adEval.winningRoute?.adminDistance}) via ${adEval.tieBreakCriterion}`,
+    'Les métriques de protocoles hétérogènes ne sont jamais comparées avant la Distance Administrative'
+  );
+
+  const metricScenario = TIE_BREAK_SCENARIOS.find(s => s.id === 'SAME_OSPF_METRIC')!;
+  const metricEval = evaluateRoutingTableLookup(metricScenario.targetIp, metricScenario.entries);
+  const ecmpScenario = TIE_BREAK_SCENARIOS.find(s => s.id === 'ECMP_EQUAL_COST')!;
+  const ecmpEval = evaluateRoutingTableLookup(ecmpScenario.targetIp, ecmpScenario.entries);
+  addTest(
+    'rv-09',
+    'Égalité d’AD OSPF (110) : Métrique minimale (10 < 100) puis ECMP sur égalité parfaite (2 chemins)',
+    'ROUTING_VLAN',
+    metricEval.winningRoute?.metric === 10 &&
+      metricEval.tieBreakCriterion === 'METRIC' &&
+      ecmpEval.isEcmp &&
+      ecmpEval.winningRoutes.length === 2,
+    'Métrique 10 gagnante + ECMP 2 chemins actifs',
+    `Métrique=${metricEval.winningRoute?.metric} (${metricEval.tieBreakCriterion}), ECMP=${ecmpEval.isEcmp} (${ecmpEval.winningRoutes.length} routes)`,
+    'Départage séquentiel strict : LPM -> AD -> Métrique -> ECMP'
   );
 
   // ========================================================
