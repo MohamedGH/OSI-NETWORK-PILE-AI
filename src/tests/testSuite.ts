@@ -31,6 +31,9 @@ import {
   analyzeHierarchicalIp,
   findLongestPrefixMatch,
   getRoutingScenarioSteps,
+  createInitialNatSessions,
+  addPatSession,
+  evaluateRoutingTableLookup,
 } from '../utils/routingVlanEngine';
 import {
   calculatePropagationDelayUs,
@@ -285,6 +288,31 @@ export const runAutomatedTestSuite = (): TestSuiteReport => {
     'TTL 64->63, SrcMAC réécrite en SVI Vlan30 (00:1C:73:00:00:30)',
     `TTL=${l3Steps[0].frameSummary.ttl}->${l3Steps[1].frameSummary.ttl}, SrcMAC=${l3Steps[1].frameSummary.srcMac}`,
     'Un Switch L3 route entre VLANs directement en matériel sans traverser de lien Trunk externe'
+  );
+
+  let natSessions = createInitialNatSessions();
+  natSessions = addPatSession(natSessions, 'PC-Dev-1', '192.168.20.15', 51000, '1.1.1.1', 443, 'PAT_OVERLOAD');
+  const publicPorts = natSessions.map(s => s.translatedPublicPort);
+  const uniquePublicPorts = new Set(publicPorts);
+  addTest(
+    'rv-05',
+    'PAT / NAPT Overload : Multiplexage de ports sources identiques (:51000) vers ports WAN distincts',
+    'ROUTING_VLAN',
+    uniquePublicPorts.size === publicPorts.length && natSessions[natSessions.length - 1].translatedPublicPort === 40003,
+    'Ports WAN uniques (40001, 40002, 8443, 40003)',
+    `Ports attribués = [${publicPorts.join(', ')}]`,
+    'Le routeur PAT évite toute collision lorsqu’un nouveau PC émet depuis le même port local 51000'
+  );
+
+  const evalLookup = evaluateRoutingTableLookup('10.10.30.50', ROUTER_TABLE);
+  addTest(
+    'rv-06',
+    'Table de Routage LPM : 3 routes candidates (/24, /16, /0) pour 10.10.30.50 -> /24 gagnante',
+    'ROUTING_VLAN',
+    evalLookup.validIp && evalLookup.matchingCount === 3 && evalLookup.winningRoute?.prefixLength === 24,
+    '3 matches (/24, /16, /0), gagnante /24',
+    `${evalLookup.matchingCount} matches, gagnante /${evalLookup.winningRoute?.prefixLength}`,
+    'Prouve la résolution ET binaire suivie de l’élection du préfixe le plus long'
   );
 
   // ========================================================

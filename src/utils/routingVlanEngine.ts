@@ -10,6 +10,8 @@ import {
   RoutingJourneyStep,
   RoutingScenarioId,
   HierarchicalIpAnalysis,
+  NatMode,
+  NatSessionEntry,
 } from '../types/network';
 import { clamp, padBinary } from './functional';
 
@@ -319,6 +321,59 @@ export const getRoutingScenarioSteps = (scenario: RoutingScenarioId): RoutingJou
     ];
   }
 
+  if (scenario === 'NAT_PAT_TRANSLATION') {
+    return [
+      {
+        stepNumber: 1,
+        equipment: 'PC-Compta-1 (LAN Privé RFC 1918)',
+        osiLayer: 3,
+        actionTitle: 'Paquet sortant avec IP privée (192.168.10.10:51000)',
+        explanationFr:
+          'PC-Compta-1 génère une requête HTTPS vers 8.8.8.8:443 avec son IP privée 192.168.10.10 et le port source 51000. Comme 192.168.10.10 n’est pas routable sur Internet, il envoie la trame à sa passerelle.',
+        frameSummary: {
+          srcMac: 'AA:11:22:33:44:01',
+          dstMac: '00:1C:73:00:00:10 (Passerelle)',
+          vlanTag8021q: 'Access VLAN 10 -> Trunk VID=10',
+          srcIp: '192.168.10.10 :51000',
+          dstIp: '8.8.8.8 :443',
+          ttl: 64,
+        },
+      },
+      {
+        stepNumber: 2,
+        equipment: 'Routeur NAT / PAT (Bordure WAN)',
+        osiLayer: 4,
+        actionTitle: 'Translation PAT (SNAT + Port) : 192.168.10.10:51000 → 203.0.113.45:40001',
+        explanationFr:
+          'Le routeur remplace l’IP source privée par son IP publique unique (203.0.113.45) et assigne un port externe libre (40001), enregistre la correspondance dans sa table PAT, décrémente le TTL et recalcule les checksums IP/TCP.',
+        frameSummary: {
+          srcMac: '00:1C:73:FF:00:02 (WAN)',
+          dstMac: 'DE:AD:BE:EF:00:01 (FAI)',
+          vlanTag8021q: 'Table PAT : 192.168.10.10:51000 ↔ :40001',
+          srcIp: '203.0.113.45 :40001',
+          dstIp: '8.8.8.8 :443',
+          ttl: 63,
+        },
+      },
+      {
+        stepNumber: 3,
+        equipment: 'Retour Internet → Routeur NAT / PAT → PC-Compta-1',
+        osiLayer: 4,
+        actionTitle: 'Dé-translation inverse via le port 40001 de la table PAT',
+        explanationFr:
+          'Le serveur 8.8.8.8 répond à 203.0.113.45:40001. Le routeur retrouve 40001 dans sa table PAT, réécrit l’IP et le port destination vers 192.168.10.10:51000 et livre la réponse au bon PC interne.',
+        frameSummary: {
+          srcMac: '00:1C:73:00:00:10 (Passerelle)',
+          dstMac: 'AA:11:22:33:44:01 (PC-Compta-1)',
+          vlanTag8021q: 'Lookup PAT :40001 → 192.168.10.10:51000',
+          srcIp: '8.8.8.8 :443',
+          dstIp: '192.168.10.10 :51000',
+          ttl: 56,
+        },
+      },
+    ];
+  }
+
   // EXTERNAL_GATEWAY
   return [
     {
@@ -354,6 +409,97 @@ export const getRoutingScenarioSteps = (scenario: RoutingScenarioId): RoutingJou
       },
     },
   ];
+};
+
+// ========================================================
+// NAT & PAT (NAPT / Overload / Port Forwarding) Engine
+// ========================================================
+
+export const PUBLIC_WAN_IP = '203.0.113.45';
+
+export const createInitialNatSessions = (): NatSessionEntry[] => [
+  {
+    id: 'nat-1',
+    mode: 'PAT_OVERLOAD',
+    protocol: 'TCP',
+    internalIp: '192.168.10.10',
+    internalPort: 51000,
+    translatedPublicIp: PUBLIC_WAN_IP,
+    translatedPublicPort: 40001,
+    remoteIp: '8.8.8.8',
+    remotePort: 443,
+    hostLabel: 'PC-Compta-1',
+    direction: 'OUTBOUND_SNAT',
+  },
+  {
+    id: 'nat-2',
+    mode: 'PAT_OVERLOAD',
+    protocol: 'TCP',
+    internalIp: '192.168.10.20',
+    internalPort: 51000,
+    translatedPublicIp: PUBLIC_WAN_IP,
+    translatedPublicPort: 40002,
+    remoteIp: '8.8.8.8',
+    remotePort: 443,
+    hostLabel: 'PC-Compta-2',
+    direction: 'OUTBOUND_SNAT',
+  },
+  {
+    id: 'nat-dnat-1',
+    mode: 'PORT_FORWARD_DNAT',
+    protocol: 'TCP',
+    internalIp: '10.10.30.50',
+    internalPort: 443,
+    translatedPublicIp: PUBLIC_WAN_IP,
+    translatedPublicPort: 8443,
+    remoteIp: 'Client Internet',
+    remotePort: 59214,
+    hostLabel: 'Serveur-ERP (DMZ)',
+    direction: 'INBOUND_DNAT',
+  },
+];
+
+export const addPatSession = (
+  sessions: NatSessionEntry[],
+  hostLabel: string,
+  internalIp: string,
+  internalPort: number,
+  remoteIp = '1.1.1.1',
+  remotePort = 443,
+  mode: NatMode = 'PAT_OVERLOAD'
+): NatSessionEntry[] => {
+  const usedPublicPorts = new Set(sessions.map(s => s.translatedPublicPort));
+  let nextPublicPort = 40001;
+  while (usedPublicPorts.has(nextPublicPort)) {
+    nextPublicPort++;
+  }
+
+  const translatedPublicIp =
+    mode === 'STATIC_NAT'
+      ? internalIp === '192.168.10.10'
+        ? '203.0.113.46'
+        : internalIp === '192.168.10.20'
+        ? '203.0.113.47'
+        : '203.0.113.48'
+      : PUBLIC_WAN_IP;
+
+  const translatedPublicPort = mode === 'STATIC_NAT' ? internalPort : nextPublicPort;
+
+  const nextEntry: NatSessionEntry = {
+    id: `nat-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    mode,
+    protocol: 'TCP',
+    internalIp,
+    internalPort,
+    translatedPublicIp,
+    translatedPublicPort,
+    remoteIp,
+    remotePort,
+    hostLabel,
+    direction: 'OUTBOUND_SNAT',
+  };
+
+  return [...sessions.slice(-7), nextEntry];
 };
 
 // ========================================================
@@ -431,4 +577,70 @@ export const findLongestPrefixMatch = (
   }
 
   return bestMatch;
+};
+
+export interface RoutingLookupCandidate {
+  readonly entry: RoutingTableEntry;
+  readonly maskedTargetIp: string;
+  readonly matches: boolean;
+  readonly isWinner: boolean;
+}
+
+export interface RoutingLookupEvaluation {
+  readonly validIp: boolean;
+  readonly normalizedIp: string;
+  readonly candidates: RoutingLookupCandidate[];
+  readonly winningRoute: RoutingTableEntry | null;
+  readonly matchingCount: number;
+}
+
+/**
+ * Evaluates every routing table entry against a destination IP (showing bitwise AND results + LPM winner)
+ */
+export const evaluateRoutingTableLookup = (
+  targetIpStr: string,
+  table: RoutingTableEntry[] = ROUTER_TABLE
+): RoutingLookupEvaluation => {
+  const targetNum = ipToUint32(targetIpStr);
+  if (targetNum === null) {
+    return {
+      validIp: false,
+      normalizedIp: targetIpStr,
+      candidates: table.map(entry => ({
+        entry,
+        maskedTargetIp: 'IP invalide',
+        matches: false,
+        isWinner: false,
+      })),
+      winningRoute: null,
+      matchingCount: 0,
+    };
+  }
+
+  const winningRoute = findLongestPrefixMatch(targetIpStr, table);
+  const candidates: RoutingLookupCandidate[] = table.map(entry => {
+    const netNum = ipToUint32(entry.destinationPrefix) ?? 0;
+    const maskNum = entry.prefixLength === 0 ? 0 : (0xffffffff << (32 - entry.prefixLength)) >>> 0;
+    const maskedTargetNum = (targetNum & maskNum) >>> 0;
+    const matches = maskedTargetNum === ((netNum & maskNum) >>> 0);
+    const isWinner =
+      winningRoute !== null &&
+      winningRoute.destinationPrefix === entry.destinationPrefix &&
+      winningRoute.prefixLength === entry.prefixLength;
+
+    return {
+      entry,
+      maskedTargetIp: uint32ToIp(maskedTargetNum),
+      matches,
+      isWinner,
+    };
+  });
+
+  return {
+    validIp: true,
+    normalizedIp: uint32ToIp(targetNum),
+    candidates,
+    winningRoute,
+    matchingCount: candidates.filter(c => c.matches).length,
+  };
 };

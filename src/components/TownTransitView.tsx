@@ -405,34 +405,71 @@ export const TownTransitView: React.FC = () => {
           <table className="w-full text-left border-collapse text-xs tabular-nums">
             <thead className="bg-slate-950 text-slate-400 border-b border-slate-800">
               <tr>
-                <th className="py-3 px-4">Critère</th>
-                <th className="py-3 px-4 text-amber-400">DSLAM (xDSL sur Paire Cuivre)</th>
-                <th className="py-3 px-4 text-sky-400">OLT (Fibre Optique FTTH GPON / XGS-PON)</th>
+                <th className="py-3 px-4">Maillon du réseau</th>
+                <th className="py-3 px-4 text-amber-400">Réseau Cuivre (xDSL / DSLAM)</th>
+                <th className="py-3 px-4 text-sky-400">Remplaçant Fibre Optique (FTTH / OLT)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70 bg-slate-900/50 text-slate-300">
               <tr>
-                <td className="py-2.5 px-4 font-semibold text-white">Localisation</td>
-                <td className="py-2.5 px-4">NRA (Central téléphonique historique)</td>
-                <td className="py-2.5 px-4">NRO (Nœud de Raccordement Optique)</td>
+                <td className="py-2.5 px-4 font-semibold text-white">Équipement chez l’abonné</td>
+                <td className="py-2.5 px-4">Modem xDSL (modulation électrique DMT sur cuivre)</td>
+                <td className="py-2.5 px-4"><strong>ONT</strong> (<em>Optical Network Terminal</em>) : conversion Ethernet ↔ laser</td>
               </tr>
               <tr>
-                <td className="py-2.5 px-4 font-semibold text-white">Support boucle locale</td>
-                <td className="py-2.5 px-4">Paire torsadée cuivre (0,4 mm ou 0,6 mm)</td>
-                <td className="py-2.5 px-4">Fibre monomode silice G.652D / G.657A2</td>
+                <td className="py-2.5 px-4 font-semibold text-white">Rue &amp; Boucle locale</td>
+                <td className="py-2.5 px-4">Paire de cuivre 0,4 mm + Sous-répartiteur (SR)</td>
+                <td className="py-2.5 px-4">Fibre monomode G.652D + <strong>PM</strong> (coupleur optique passif 1:32 / 1:64 sans électricité)</td>
               </tr>
               <tr>
-                <td className="py-2.5 px-4 font-semibold text-white">Atténuation physique</td>
-                <td className="py-2.5 px-4 font-mono text-amber-300">~13,8 dB/km @ 1 MHz (chute rapide du débit)</td>
-                <td className="py-2.5 px-4 font-mono text-emerald-300">0,35 dB/km @ 1310 nm (débit constant jusqu’à 20 km)</td>
+                <td className="py-2.5 px-4 font-semibold text-white">Équipement central (Cœur accès)</td>
+                <td className="py-2.5 px-4"><strong>DSLAM</strong> au <strong>NRA</strong> (Central téléphonique historique)</td>
+                <td className="py-2.5 px-4"><strong>OLT</strong> au <strong>NRO</strong> (<em>Nœud de Raccordement Optique</em>)</td>
               </tr>
               <tr>
-                <td className="py-2.5 px-4 font-semibold text-white">Débit typique abonné</td>
-                <td className="py-2.5 px-4">ADSL2+ : 1–20 Mbps · VDSL2 : 30–100 Mbps (&lt; 1 km)</td>
-                <td className="py-2.5 px-4">GPON : 1–2,5 Gbps · XGS-PON : 10 Gbps symétrique</td>
+                <td className="py-2.5 px-4 font-semibold text-white">Technologie &amp; Longueurs d’onde</td>
+                <td className="py-2.5 px-4">ADSL2+ (2,2 MHz) · VDSL2 17a/35b (jusqu’à 35 MHz)</td>
+                <td className="py-2.5 px-4"><strong>GPON</strong> (1490/1310 nm · 2,5 Gbps) · <strong>XGS-PON</strong> (1577/1270 nm · 10 Gbps)</td>
+              </tr>
+              <tr>
+                <td className="py-2.5 px-4 font-semibold text-white">Atténuation &amp; Portée</td>
+                <td className="py-2.5 px-4 font-mono text-amber-300">~13,8 dB/km @ 1 MHz (chute rapide au-delà de 1 km)</td>
+                <td className="py-2.5 px-4 font-mono text-emerald-300">0,35 dB/km @ 1310 nm (plein débit jusqu’à 20 km du NRO)</td>
+              </tr>
+              <tr>
+                <td className="py-2.5 px-4 font-semibold text-white">Débit &amp; Énergie</td>
+                <td className="py-2.5 px-4">1–20 Mbps (ADSL2+) · 30–100 Mbps (VDSL2 &lt; 1 km) · Sensible diaphonie</td>
+                <td className="py-2.5 px-4">1 à 10 Gbps symétriques · Immunité électromagnétique · 3× à 4× moins d’énergie</td>
               </tr>
             </tbody>
           </table>
+        </div>
+
+        {/* Why DSLAM is being replaced by OLT / NRO */}
+        <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-5 space-y-3">
+          <h3 className="text-sm font-bold text-white">
+            Pourquoi le DSLAM et le cuivre sont-ils remplacés par la fibre (OLT au NRO) ?
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-slate-300 leading-relaxed">
+            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1">
+              <div className="font-semibold text-amber-300">1. Limite physique du cuivre</div>
+              <p className="text-slate-400">
+                L’effet de peau atténue les hautes fréquences proportionnellement à √f et génère de la diaphonie (FEXT) entre câbles voisins : impossible de garantir le gigabit sur plusieurs kilomètres de cuivre.
+              </p>
+            </div>
+            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1">
+              <div className="font-semibold text-sky-300">2. Portée 20 km &amp; 10 Gbps symétriques</div>
+              <p className="text-slate-400">
+                Un seul OLT au NRO dessert un territoire bien plus vaste qu’un NRA (jusqu’à 20 km sans amplificateur intermédiaire), tout en offrant des débits symétriques GPON / XGS-PON stables.
+              </p>
+            </div>
+            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1">
+              <div className="font-semibold text-emerald-300">3. Sobriété énergétique &amp; arrêt du RTC</div>
+              <p className="text-slate-400">
+                La boucle optique passive (PM) ne consomme aucune électricité dans la rue, et l’extinction progressive du réseau cuivre permet de fermer des milliers de NRA énergivores (3× à 4× moins de consommation électrique).
+              </p>
+            </div>
+          </div>
         </div>
       </div>
     </div>

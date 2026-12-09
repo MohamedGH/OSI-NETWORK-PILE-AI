@@ -455,7 +455,24 @@ export type RoutingScenarioId =
   | 'SAME_VLAN_SWITCH'
   | 'INTER_VLAN_ROUTER'
   | 'L3_SWITCH_SVI'
-  | 'EXTERNAL_GATEWAY';
+  | 'EXTERNAL_GATEWAY'
+  | 'NAT_PAT_TRANSLATION';
+
+export type NatMode = 'PAT_OVERLOAD' | 'STATIC_NAT' | 'PORT_FORWARD_DNAT';
+
+export interface NatSessionEntry {
+  readonly id: string;
+  readonly mode: NatMode;
+  readonly protocol: 'TCP' | 'UDP';
+  readonly internalIp: string;
+  readonly internalPort: number;
+  readonly translatedPublicIp: string;
+  readonly translatedPublicPort: number;
+  readonly remoteIp: string;
+  readonly remotePort: number;
+  readonly hostLabel: string;
+  readonly direction: 'OUTBOUND_SNAT' | 'INBOUND_DNAT';
+}
 
 export interface VlanDefinition {
   readonly vlanId: number;

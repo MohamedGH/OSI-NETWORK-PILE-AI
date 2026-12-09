@@ -24,6 +24,8 @@ import {
   TownSimulationScope,
   RoutingScenarioId,
   XdslStandard,
+  NatMode,
+  NatSessionEntry,
 } from '../types/network';
 import {
   TcpEngineState,
@@ -52,7 +54,11 @@ import {
   buildEncapsulatedPacket,
   calculateBandwidthMetrics,
 } from '../utils/packetPipeline';
-import { getRoutingScenarioSteps } from '../utils/routingVlanEngine';
+import {
+  getRoutingScenarioSteps,
+  createInitialNatSessions,
+  addPatSession,
+} from '../utils/routingVlanEngine';
 import { runAutomatedTestSuite } from '../tests/testSuite';
 
 export interface NetworkState {
@@ -95,12 +101,14 @@ export interface NetworkState {
   readonly bandwidthParams: BandwidthCalculationParams;
   readonly bandwidthResult: BandwidthCalculationResult;
 
-  // 6. Switch L2, VLAN 802.1Q, Router L3, Gateway & Hierarchical Addressing
+  // 6. Switch L2, VLAN 802.1Q, Router L3, Gateway, NAT/PAT & Hierarchical Addressing
   readonly routingScenario: RoutingScenarioId;
   readonly routingStep: number;
   readonly hierarchicalIpInput: string;
   readonly hierarchicalPrefixLen: number;
   readonly lpmTargetIp: string;
+  readonly natMode: NatMode;
+  readonly natSessions: NatSessionEntry[];
 
   // 7. Automated Unit Tests
   readonly testReport: TestSuiteReport;
@@ -156,12 +164,18 @@ export type NetworkAction =
   | { type: 'SET_INSPECTED_LAYER'; payload: OsiLayerNumber }
   | { type: 'UPDATE_BANDWIDTH_PARAMS'; payload: Partial<BandwidthCalculationParams> }
 
-  // Switch, VLAN, Router, Gateway & Hierarchical Actions
+  // Switch, VLAN, Router, Gateway, NAT/PAT & Hierarchical Actions
   | { type: 'SET_ROUTING_SCENARIO'; payload: RoutingScenarioId }
   | { type: 'SET_ROUTING_STEP'; payload: number }
   | { type: 'SET_HIERARCHICAL_IP'; payload: string }
   | { type: 'SET_HIERARCHICAL_PREFIX'; payload: number }
   | { type: 'SET_LPM_TARGET_IP'; payload: string }
+  | { type: 'SET_NAT_MODE'; payload: NatMode }
+  | {
+      type: 'ADD_PAT_SESSION';
+      payload: { hostLabel: string; internalIp: string; internalPort: number; remoteIp?: string };
+    }
+  | { type: 'RESET_NAT_SESSIONS' }
 
   // Global & Test Actions
   | { type: 'RUN_TEST_SUITE' }
@@ -252,6 +266,8 @@ const createInitialState = (): NetworkState => {
     hierarchicalIpInput: '192.168.10.42',
     hierarchicalPrefixLen: 24,
     lpmTargetIp: '10.10.30.50',
+    natMode: 'PAT_OVERLOAD',
+    natSessions: createInitialNatSessions(),
 
     testReport: runAutomatedTestSuite(),
   };
@@ -527,6 +543,23 @@ export const networkReducer = (state: NetworkState, action: NetworkAction): Netw
       return { ...state, hierarchicalPrefixLen: action.payload };
     case 'SET_LPM_TARGET_IP':
       return { ...state, lpmTargetIp: action.payload };
+    case 'SET_NAT_MODE':
+      return { ...state, natMode: action.payload };
+    case 'ADD_PAT_SESSION':
+      return {
+        ...state,
+        natSessions: addPatSession(
+          state.natSessions,
+          action.payload.hostLabel,
+          action.payload.internalIp,
+          action.payload.internalPort,
+          action.payload.remoteIp ?? '8.8.8.8',
+          443,
+          state.natMode
+        ),
+      };
+    case 'RESET_NAT_SESSIONS':
+      return { ...state, natSessions: createInitialNatSessions() };
 
     case 'RUN_TEST_SUITE':
       return { ...state, testReport: runAutomatedTestSuite() };

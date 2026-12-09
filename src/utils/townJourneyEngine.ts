@@ -113,11 +113,12 @@ export const TOWN_NODES: TownNode[] = [
     y: 320,
     osiLayer: 1,
     status: 'ONLINE',
-    equipmentModel: 'Point de Mutualisation Optique 1:64',
-    queueLoadPercent: 24,
+    equipmentModel: 'Point de Mutualisation · Splitter Optique Passif 1:64',
+    queueLoadPercent: 0,
     opticalPowerDbm: -19.6,
     temperatureC: 25,
-    descriptionFr: 'Concentrateur passif mutualisant les fibres d’abonnés vers le réseau de transport.',
+    descriptionFr:
+      'Remplace le sous-répartiteur cuivre : coupleur optique purement passif (sans électricité dans la rue) divisant la fibre vers 64 logements.',
   },
   {
     id: 'cell_tower_5g',
@@ -152,7 +153,7 @@ export const TOWN_NODES: TownNode[] = [
   },
   {
     id: 'isp_metro_noc',
-    label: 'Cœur Métropolitain POP',
+    label: 'NRO (OLT) & Cœur POP',
     districtName: 'Cité Numérique',
     type: 'METRO_POP',
     x: 815,
@@ -161,11 +162,12 @@ export const TOWN_NODES: TownNode[] = [
     ipAddress: '198.51.100.1',
     macAddress: '00:1C:73:FA:90:01',
     status: 'ONLINE',
-    equipmentModel: 'Routeur Bordure BGP / MPLS 400G',
+    equipmentModel: 'OLT GPON/XGS-PON + Routeur Bordure BGP / MPLS 400G',
     queueLoadPercent: 31,
     opticalPowerDbm: -15.1,
     temperatureC: 22,
-    descriptionFr: 'Décrémente le TTL IPv4, recalcule le Checksum L3 et commute vers le Datacenter ou l’Inter-Ville.',
+    descriptionFr:
+      'Héberge l’OLT (remplaçant fibre du DSLAM) en GPON 2,5G / XGS-PON 10G, décrémente le TTL IPv4 et route vers le Datacenter.',
   },
   {
     id: 'municipal_datacenter',
