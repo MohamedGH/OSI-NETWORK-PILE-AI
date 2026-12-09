@@ -13,8 +13,10 @@ import {
   TownIncidentType,
   TownPacketType,
   TownSimulationScope,
+  XdslStandard,
+  XdslMetrics,
 } from '../types/network';
-import { roundTo } from './functional';
+import { clamp, roundTo } from './functional';
 
 export const SPEED_OF_LIGHT_VACUUM_KM_S = 299792.458;
 export const FIBER_REFRACTIVE_INDEX = 1.4682; // Standard ITU-T G.652D silica core
@@ -475,6 +477,248 @@ export const INTERCITY_LINKS: InterCityLink[] = [
   },
 ];
 
+// ========================================================
+// DSLAM (Boucle Locale Cuivre xDSL / NRA -> Collecte Fibre)
+// ========================================================
+
+export const DSLAM_NODES: TownNode[] = [
+  {
+    id: 'dslam_home_box',
+    label: 'Modem / Box xDSL',
+    districtName: 'Domicile Abonné',
+    type: 'SMART_HOME',
+    x: 85,
+    y: 350,
+    osiLayer: 2,
+    ipAddress: '192.168.1.1',
+    macAddress: 'AC:84:C6:44:10:01',
+    status: 'ONLINE',
+    equipmentModel: 'Modem ADSL2+ / VDSL2 (Modulation DMT)',
+    queueLoadPercent: 12,
+    opticalPowerDbm: 0,
+    temperatureC: 44,
+    descriptionFr:
+      'Module les octets IP/Ethernet en porteuses DMT (25 kHz à 35 MHz) sur la paire de cuivre téléphonique existante.',
+  },
+  {
+    id: 'dslam_dti_socket',
+    label: 'Boîtier DTI & Paire Cuivre',
+    districtName: 'Câble Distribution 0.4 mm',
+    type: 'MANHOLE_TELECOM',
+    x: 245,
+    y: 420,
+    osiLayer: 1,
+    status: 'ONLINE',
+    equipmentModel: 'Paire Torsadée Cuivre 0.4 mm (13.8 dB/km @ 1 MHz)',
+    queueLoadPercent: 0,
+    opticalPowerDbm: 0,
+    temperatureC: 18,
+    descriptionFr:
+      'Ligne téléphonique historique : subit l’effet de peau et la diaphonie (FEXT) entre paires voisines dans le même câble.',
+  },
+  {
+    id: 'dslam_sr_cabinet',
+    label: 'Sous-Répartiteur (SR)',
+    districtName: 'Rue / Armoire de Quartier',
+    type: 'STREET_CABINET',
+    x: 410,
+    y: 350,
+    osiLayer: 1,
+    status: 'ONLINE',
+    equipmentModel: 'Sous-Répartiteur Cuivre (900 à 1800 paires)',
+    queueLoadPercent: 0,
+    opticalPowerDbm: 0,
+    temperatureC: 23,
+    descriptionFr:
+      'Regroupe les câbles de distribution des immeubles vers les gros câbles de transport allant au NRA (ou héberge un NRA-MeD).',
+  },
+  {
+    id: 'dslam_nra_rack',
+    label: 'DSLAM + Filtre POTS (NRA)',
+    districtName: 'Nœud de Raccordement d’Abonnés',
+    type: 'DSLAM_NRA',
+    x: 590,
+    y: 230,
+    osiLayer: 2,
+    macAddress: '00:24:9B:DS:LA:01',
+    status: 'ONLINE',
+    equipmentModel: 'Châssis DSLAM IP (Nokia ISAM / Huawei MA5600T)',
+    queueLoadPercent: 34,
+    opticalPowerDbm: -12.4,
+    temperatureC: 36,
+    descriptionFr:
+      'Sépare la voix RTC (0–4 kHz) des données xDSL (≥ 25 kHz), démodule le signal DMT et multiplexe des centaines d’abonnés sur fibre optique 10G.',
+  },
+  {
+    id: 'dslam_bras_pop',
+    label: 'Routeur BRAS / BNG (POP)',
+    districtName: 'Cœur Opérateur Régional',
+    type: 'BRAS_BNG',
+    x: 770,
+    y: 230,
+    osiLayer: 3,
+    ipAddress: '80.10.240.1',
+    macAddress: '00:1C:73:BR:AS:01',
+    status: 'ONLINE',
+    equipmentModel: 'BNG / BRAS (PPPoE / IPoE · Authentification RADIUS)',
+    queueLoadPercent: 28,
+    opticalPowerDbm: -14.2,
+    temperatureC: 25,
+    descriptionFr:
+      'Termine les sessions PPPoE/VLAN des abonnés remontées par le DSLAM, attribue l’IP publique et applique le routage L3.',
+  },
+  {
+    id: 'dslam_datacenter',
+    label: 'Serveurs Internet / Cloud',
+    districtName: 'Datacenter Opérateur',
+    type: 'MUNICIPAL_DATACENTER',
+    x: 920,
+    y: 230,
+    osiLayer: 7,
+    ipAddress: '198.51.100.25',
+    macAddress: '52:54:00:8F:77:33',
+    status: 'ONLINE',
+    equipmentModel: 'Serveur Applicatif L7',
+    queueLoadPercent: 16,
+    opticalPowerDbm: -14.8,
+    temperatureC: 20,
+    descriptionFr: 'Répond à la requête de l’abonné xDSL après traversée de la boucle cuivre puis de la collecte optique.',
+  },
+];
+
+export const DSLAM_LINKS: TownLink[] = [
+  {
+    id: 'dslam_link_home_dti',
+    fromNodeId: 'dslam_home_box',
+    toNodeId: 'dslam_dti_socket',
+    mediumType: 'COPPER_XDSL_PAIR',
+    mediumNameFr: 'Cuivre Abonné (DMT xDSL)',
+    distanceMeters: 250,
+    propagationSpeedKmS: 200_000,
+    nominalBitrateGbps: 0.1,
+    attenuationDbPerKm: 13.8,
+    isBackupRoute: false,
+    isSubterranean: true,
+    isWireless: false,
+    waypoints: [{ x: 85, y: 350 }, { x: 245, y: 420 }],
+    descriptionFr: 'Paire de cuivre intérieure et câble de branchement vers le réseau téléphonique.',
+  },
+  {
+    id: 'dslam_link_dti_sr',
+    fromNodeId: 'dslam_dti_socket',
+    toNodeId: 'dslam_sr_cabinet',
+    mediumType: 'COPPER_XDSL_PAIR',
+    mediumNameFr: 'Cuivre Distribution (0.4 mm)',
+    distanceMeters: 450,
+    propagationSpeedKmS: 200_000,
+    nominalBitrateGbps: 0.1,
+    attenuationDbPerKm: 13.8,
+    isBackupRoute: false,
+    isSubterranean: true,
+    isWireless: false,
+    waypoints: [{ x: 245, y: 420 }, { x: 410, y: 350 }],
+    descriptionFr: 'Faisceau multipaire souterrain vers le sous-répartiteur de rue.',
+  },
+  {
+    id: 'dslam_link_sr_nra',
+    fromNodeId: 'dslam_sr_cabinet',
+    toNodeId: 'dslam_nra_rack',
+    mediumType: 'COPPER_XDSL_PAIR',
+    mediumNameFr: 'Cuivre Transport NRA (Paire 0.4/0.6 mm)',
+    distanceMeters: 600,
+    propagationSpeedKmS: 200_000,
+    nominalBitrateGbps: 0.1,
+    attenuationDbPerKm: 13.8,
+    isBackupRoute: false,
+    isSubterranean: true,
+    isWireless: false,
+    waypoints: [{ x: 410, y: 350 }, { x: 500, y: 300 }, { x: 590, y: 230 }],
+    descriptionFr: 'Câble de transport cuivre arrivant sur le répartiteur général et les cartes DSLAM du NRA.',
+  },
+  {
+    id: 'dslam_link_nra_bras',
+    fromNodeId: 'dslam_nra_rack',
+    toNodeId: 'dslam_bras_pop',
+    mediumType: 'G652_SINGLEMODE_FIBER',
+    mediumNameFr: 'Collecte Optique 10G Ethernet / VLAN',
+    distanceMeters: 18000,
+    propagationSpeedKmS: SPEED_OF_LIGHT_FIBER_KM_S,
+    nominalBitrateGbps: 10,
+    attenuationDbPerKm: 0.35,
+    isBackupRoute: false,
+    isSubterranean: true,
+    isWireless: false,
+    waypoints: [{ x: 590, y: 230 }, { x: 770, y: 230 }],
+    descriptionFr: 'Lien optique montant du DSLAM : tous les abonnés cuivre sont multiplexés sur une fibre vers le BRAS.',
+  },
+  {
+    id: 'dslam_link_bras_dc',
+    fromNodeId: 'dslam_bras_pop',
+    toNodeId: 'dslam_datacenter',
+    mediumType: 'G652_SINGLEMODE_FIBER',
+    mediumNameFr: 'Cœur IP / MPLS 100G',
+    distanceMeters: 12000,
+    propagationSpeedKmS: SPEED_OF_LIGHT_FIBER_KM_S,
+    nominalBitrateGbps: 100,
+    attenuationDbPerKm: 0.2,
+    isBackupRoute: false,
+    isSubterranean: true,
+    isWireless: false,
+    waypoints: [{ x: 770, y: 230 }, { x: 920, y: 230 }],
+    descriptionFr: 'Routage IP vers les serveurs distants après authentification BRAS.',
+  },
+];
+
+/**
+ * Pure physics model for DSLAM copper subscriber loop (ADSL2+, VDSL2 17a, VDSL2 35b)
+ */
+export const calculateXdslMetrics = (
+  distanceMeters: number,
+  standard: XdslStandard,
+  hasCrosstalk = false
+): XdslMetrics => {
+  const safeDistM = clamp(distanceMeters, 50, 6000);
+  const distKm = safeDistM / 1000;
+  // Standard 0.4 mm copper pair loses ~13.8 dB/km at 1 MHz
+  const attenuation1MhzDb = roundTo(distKm * 13.8, 1);
+
+  const specs: Record<
+    XdslStandard,
+    { maxFreqMhz: number; totalTones: number; peakDownMbps: number; peakUpMbps: number; decayKm: number }
+  > = {
+    'ADSL2+': { maxFreqMhz: 2.208, totalTones: 512, peakDownMbps: 24, peakUpMbps: 1.3, decayKm: 1.45 },
+    VDSL2_17a: { maxFreqMhz: 17.664, totalTones: 4096, peakDownMbps: 100, peakUpMbps: 40, decayKm: 0.42 },
+    VDSL2_35b: { maxFreqMhz: 35.324, totalTones: 8192, peakDownMbps: 300, peakUpMbps: 100, decayKm: 0.28 },
+  };
+
+  const cfg = specs[standard];
+  const crosstalkPenalty = hasCrosstalk ? 0.58 : 1.0;
+
+  // Exponential high-frequency rolloff due to copper skin effect proportional to sqrt(f)
+  const downRaw = cfg.peakDownMbps * Math.exp(-distKm / cfg.decayKm) * crosstalkPenalty;
+  const upRaw = cfg.peakUpMbps * Math.exp(-distKm / (cfg.decayKm * 1.15)) * crosstalkPenalty;
+
+  const downstreamMbps = roundTo(Math.max(0.5, downRaw), 1);
+  const upstreamMbps = roundTo(Math.max(0.2, upRaw), 1);
+
+  const baseSnr = hasCrosstalk ? 4.2 : 9.5;
+  const snrMarginDb = roundTo(Math.max(1.5, baseSnr - distKm * 0.7), 1);
+  const activeRatio = clamp(Math.exp(-distKm / (cfg.decayKm * 1.8)) * (hasCrosstalk ? 0.75 : 1), 0.12, 1);
+  const activeDmtTones = Math.round(cfg.totalTones * activeRatio);
+
+  return {
+    standard,
+    distanceMeters: safeDistM,
+    attenuation1MhzDb,
+    downstreamMbps,
+    upstreamMbps,
+    snrMarginDb,
+    maxFrequencyMhz: cfg.maxFreqMhz,
+    totalDmtTones: cfg.totalTones,
+    activeDmtTones,
+  };
+};
+
 /**
  * Converts InterCityLinks to normalized TownLink format so the 60FPS engine can animate any scope seamlessly
  */
@@ -497,7 +741,7 @@ export const convertInterCityToTownLinks = (icLinks: InterCityLink[]): TownLink[
   }));
 
 /**
- * Computes active path for Intra-Town, Inter-Cities, or Global Seamless mode
+ * Computes active path for Intra-Town, Inter-Cities, DSLAM Copper Access, or Global Seamless mode
  */
 export const computeActiveTownPath = (
   scope: TownSimulationScope,
@@ -507,6 +751,17 @@ export const computeActiveTownPath = (
   readonly isRerouted: boolean;
   readonly summaryFr: string;
 } => {
+  if (scope === 'ACCESS_DSLAM') {
+    return {
+      pathLinks: DSLAM_LINKS,
+      isRerouted: false,
+      summaryFr:
+        incident === 'COPPER_XTALK_NOISE'
+          ? 'Boucle Cuivre + DSLAM (Diaphonie FEXT) : perte de porteuses DMT hautes fréquences sur la paire cuivre avant collecte optique au NRA.'
+          : 'Accès xDSL via DSLAM : Paire cuivre abonné -> Sous-répartiteur -> DSLAM au NRA (multiplexage vers fibre 10G) -> BRAS -> Datacenter.',
+    };
+  }
+
   if (scope === 'INTER_CITIES') {
     const allIcAsTown = convertInterCityToTownLinks(INTERCITY_LINKS);
     if (incident === 'TGV_FIBER_CUT') {
@@ -564,9 +819,15 @@ export const calculateTownPathMetrics = (
 
   const minGbps = Math.min(...pathLinks.map(l => l.nominalBitrateGbps));
   const serializationUs = (packetBytes * 8) / (minGbps * 1000);
-  const queueDelayUs = incident === 'RUSH_HOUR' ? 840 : 12;
+  const queueDelayUs = incident === 'RUSH_HOUR' ? 840 : incident === 'COPPER_XTALK_NOISE' ? 320 : 12;
   const opticalSnrDb =
-    incident === 'EDFA_PUMP_FAIL' ? 16.4 : incident === 'RAIN_STORM' ? 21.8 : 31.2;
+    incident === 'EDFA_PUMP_FAIL'
+      ? 16.4
+      : incident === 'RAIN_STORM'
+      ? 21.8
+      : incident === 'COPPER_XTALK_NOISE'
+      ? 6.2
+      : 31.2;
 
   return {
     totalDistanceMeters,

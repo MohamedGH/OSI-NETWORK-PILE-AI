@@ -36,6 +36,7 @@ import {
   calculatePropagationDelayUs,
   calculateOpticalAttenuationDb,
   calculateRainAttenuationDb,
+  calculateXdslMetrics,
   computeActiveTownPath,
   SPEED_OF_LIGHT_FIBER_KM_S,
 } from '../utils/townJourneyEngine';
@@ -309,6 +310,18 @@ export const runAutomatedTestSuite = (): TestSuiteReport => {
     'isRerouted = true via liaison RTE OPGW',
     `isRerouted = ${interCityReroute.isRerouted}, liens = ${interCityReroute.pathLinks.length}`,
     'Protection anneau optique DWDM inter-villes (< 50 ms)'
+  );
+
+  const vdslShort = calculateXdslMetrics(400, 'VDSL2_17a', false);
+  const adslLong = calculateXdslMetrics(3500, 'ADSL2+', false);
+  addTest(
+    'town-03',
+    'Physique Cuivre DSLAM : VDSL2 à 400m (> 30 Mbps) vs atténuation ADSL2+ à 3500m (48.3 dB @ 1 MHz)',
+    'TOWN_INTERCITY',
+    vdslShort.downstreamMbps > 30 && adslLong.attenuation1MhzDb === 48.3 && adslLong.downstreamMbps < 5,
+    'VDSL2(400m) > 30 Mbps, Atténuation(3500m) = 48.3 dB',
+    `VDSL2=${vdslShort.downstreamMbps} Mbps, ADSL2+(3500m)=${adslLong.downstreamMbps} Mbps (${adslLong.attenuation1MhzDb} dB)`,
+    'L’effet de peau sur la paire de cuivre limite fortement les hautes fréquences xDSL au-delà de 1 km'
   );
 
   // ========================================================

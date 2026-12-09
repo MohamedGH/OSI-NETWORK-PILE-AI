@@ -23,6 +23,7 @@ import {
   TownSimulationMetrics,
   TownSimulationScope,
   RoutingScenarioId,
+  XdslStandard,
 } from '../types/network';
 import {
   TcpEngineState,
@@ -74,6 +75,9 @@ export interface NetworkState {
   readonly townSpeedMultiplier: number;
   readonly selectedTownNodeId: string;
   readonly selectedInterCityNodeId: string;
+  readonly selectedDslamNodeId: string;
+  readonly dslamLineDistanceMeters: number;
+  readonly dslamStandard: XdslStandard;
   readonly showSubterraneanCutaway: boolean;
   readonly townFlightPackets: TownFlightPacket[];
   readonly townMetrics: TownSimulationMetrics;
@@ -129,6 +133,9 @@ export type NetworkAction =
   | { type: 'SET_TOWN_SPEED'; payload: number }
   | { type: 'SELECT_TOWN_NODE'; payload: string }
   | { type: 'SELECT_INTERCITY_NODE'; payload: string }
+  | { type: 'SELECT_DSLAM_NODE'; payload: string }
+  | { type: 'SET_DSLAM_DISTANCE'; payload: number }
+  | { type: 'SET_DSLAM_STANDARD'; payload: XdslStandard }
   | { type: 'TOGGLE_SUBTERRANEAN_CUTAWAY' }
   | { type: 'EMIT_TOWN_PACKET'; payload?: TownPacketType }
   | { type: 'STEP_TOWN_SIMULATION' }
@@ -214,6 +221,9 @@ const createInitialState = (): NetworkState => {
     townSpeedMultiplier: 1,
     selectedTownNodeId: 'home_laptop',
     selectedInterCityNodeId: 'city_paris_ixp',
+    selectedDslamNodeId: 'dslam_nra_rack',
+    dslamLineDistanceMeters: 850,
+    dslamStandard: 'VDSL2_17a',
     showSubterraneanCutaway: true,
     townFlightPackets: [createFlightPacket('HTTP_GET', initialTownPath.pathLinks)],
     townMetrics: {
@@ -349,6 +359,12 @@ export const networkReducer = (state: NetworkState, action: NetworkAction): Netw
       return { ...state, selectedTownNodeId: action.payload };
     case 'SELECT_INTERCITY_NODE':
       return { ...state, selectedInterCityNodeId: action.payload };
+    case 'SELECT_DSLAM_NODE':
+      return { ...state, selectedDslamNodeId: action.payload };
+    case 'SET_DSLAM_DISTANCE':
+      return { ...state, dslamLineDistanceMeters: action.payload };
+    case 'SET_DSLAM_STANDARD':
+      return { ...state, dslamStandard: action.payload };
     case 'TOGGLE_SUBTERRANEAN_CUTAWAY':
       return { ...state, showSubterraneanCutaway: !state.showSubterraneanCutaway };
     case 'EMIT_TOWN_PACKET': {

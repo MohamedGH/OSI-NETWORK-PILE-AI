@@ -266,7 +266,7 @@ export interface ReassemblyBufferState {
 // Intra-Town & Inter-City (Inter-Ville) Transit Types
 // ========================================================
 
-export type TownSimulationScope = 'INTRA_TOWN' | 'INTER_CITIES' | 'GLOBAL_SEAMLESS';
+export type TownSimulationScope = 'INTRA_TOWN' | 'INTER_CITIES' | 'ACCESS_DSLAM' | 'GLOBAL_SEAMLESS';
 
 export type TownNodeType =
   | 'SMART_HOME'
@@ -275,7 +275,9 @@ export type TownNodeType =
   | 'CELL_TOWER_5G'
   | 'RIVER_SIPHON'
   | 'METRO_POP'
-  | 'MUNICIPAL_DATACENTER';
+  | 'MUNICIPAL_DATACENTER'
+  | 'DSLAM_NRA'
+  | 'BRAS_BNG';
 
 export type TownMediumType =
   | 'WIFI_6_RADIO'
@@ -283,6 +285,7 @@ export type TownMediumType =
   | 'MICROWAVE_5G'
   | 'SUBMARINE_RIVER_FIBER'
   | 'CAT6A_COPPER'
+  | 'COPPER_XDSL_PAIR'
   | 'DWDM_LONG_HAUL';
 
 export type TownIncidentType =
@@ -291,7 +294,22 @@ export type TownIncidentType =
   | 'RAIN_STORM'
   | 'RUSH_HOUR'
   | 'TGV_FIBER_CUT'
-  | 'EDFA_PUMP_FAIL';
+  | 'EDFA_PUMP_FAIL'
+  | 'COPPER_XTALK_NOISE';
+
+export type XdslStandard = 'ADSL2+' | 'VDSL2_17a' | 'VDSL2_35b';
+
+export interface XdslMetrics {
+  readonly standard: XdslStandard;
+  readonly distanceMeters: number;
+  readonly attenuation1MhzDb: number;
+  readonly downstreamMbps: number;
+  readonly upstreamMbps: number;
+  readonly snrMarginDb: number;
+  readonly maxFrequencyMhz: number;
+  readonly totalDmtTones: number;
+  readonly activeDmtTones: number;
+}
 
 export type TownPacketType =
   | 'HTTP_GET'

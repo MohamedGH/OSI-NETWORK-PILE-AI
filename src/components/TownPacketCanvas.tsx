@@ -12,6 +12,8 @@ import {
   TOWN_LINKS,
   INTERCITY_NODES,
   INTERCITY_LINKS,
+  DSLAM_NODES,
+  DSLAM_LINKS,
   computeActiveTownPath,
   convertInterCityToTownLinks,
 } from '../utils/townJourneyEngine';
@@ -25,6 +27,7 @@ export const TownPacketCanvas: React.FC = () => {
     isTownPlaying,
     selectedTownNodeId,
     selectedInterCityNodeId,
+    selectedDslamNodeId,
     townFlightPackets,
   } = state;
 
@@ -69,9 +72,37 @@ export const TownPacketCanvas: React.FC = () => {
       }
 
       const isInterCity = townScope === 'INTER_CITIES';
-      const allLinks = isInterCity ? convertInterCityToTownLinks(INTERCITY_LINKS) : TOWN_LINKS;
+      const isDslam = townScope === 'ACCESS_DSLAM';
+      const allLinks = isInterCity
+        ? convertInterCityToTownLinks(INTERCITY_LINKS)
+        : isDslam
+        ? DSLAM_LINKS
+        : TOWN_LINKS;
 
-      if (!isInterCity) {
+      if (isDslam) {
+        // Copper Access Zone (Left) vs Optical Aggregation Zone (Right)
+        ctx.fillStyle = 'rgba(249, 115, 22, 0.06)';
+        ctx.fillRect(0, 0, 590 * sx, h);
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.05)';
+        ctx.fillRect(590 * sx, 0, w - 590 * sx, h);
+
+        ctx.strokeStyle = 'rgba(249, 115, 22, 0.25)';
+        ctx.setLineDash([4 * sx, 4 * sx]);
+        ctx.beginPath();
+        ctx.moveTo(590 * sx, 24 * sy);
+        ctx.lineTo(590 * sx, h - 24 * sy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = '#fb923c';
+        ctx.font = `600 ${11 * sx}px IBM Plex Mono, monospace`;
+        ctx.textAlign = 'left';
+        ctx.fillText('BOUCLE LOCALE CUIVRE (xDSL · DMT)', 24 * sx, 34 * sy);
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.textAlign = 'right';
+        ctx.fillText('COLLECTE FIBRE OPTIQUE (10G/100G)', (w - 24 * sx), 34 * sy);
+      } else if (!isInterCity) {
         // Draw River Canal & Street Boulevard for Intra-Town
         const riverX = 650 * sx;
         const riverW = 70 * sx;
@@ -92,9 +123,10 @@ export const TownPacketCanvas: React.FC = () => {
         ctx.fill();
       }
 
-      // Draw Network Links (Fiber / 5G / DWDM / OPGW)
+      // Draw Network Links (Fiber / 5G / Copper xDSL / DWDM / OPGW)
       for (const link of allLinks) {
         const isActive = activePath.pathLinks.some(al => al.id === link.id);
+        const isCopper = link.mediumType === 'COPPER_XDSL_PAIR';
         const isSevered =
           (townIncident === 'FIBER_CUT' && link.id === 'link_pm_to_siphon') ||
           (townIncident === 'TGV_FIBER_CUT' && link.id === 'ic_paris_dijon_tgv');
@@ -125,11 +157,18 @@ export const TownPacketCanvas: React.FC = () => {
           ctx.textAlign = 'center';
           ctx.fillText('COUPURE FIBRE', mid.x * sx, (mid.y - 14) * sy);
         } else if (isActive) {
-          ctx.strokeStyle = link.isBackupRoute ? '#f59e0b' : '#38bdf8';
-          ctx.lineWidth = 3 * sx;
-          if (link.isWireless || link.isBackupRoute) {
-            ctx.setLineDash([8 * sx, 5 * sx]);
+          if (isCopper) {
+            ctx.strokeStyle = townIncident === 'COPPER_XTALK_NOISE' ? '#fbbf24' : '#f97316';
+            if (townIncident === 'COPPER_XTALK_NOISE') {
+              ctx.setLineDash([5 * sx, 4 * sx]);
+            }
+          } else {
+            ctx.strokeStyle = link.isBackupRoute ? '#f59e0b' : '#38bdf8';
+            if (link.isWireless || link.isBackupRoute) {
+              ctx.setLineDash([8 * sx, 5 * sx]);
+            }
           }
+          ctx.lineWidth = 3 * sx;
           ctx.stroke();
           ctx.setLineDash([]);
         } else {
@@ -178,13 +217,13 @@ export const TownPacketCanvas: React.FC = () => {
           ctx.fillText(`AS${city.bgpAsNumber} · ${city.dwdmCapacityTbps} Tbps`, cx, cy + 28 * sy);
         }
       } else {
-        for (const node of TOWN_NODES) {
+        for (const node of isDslam ? DSLAM_NODES : TOWN_NODES) {
           const nx = node.x * sx;
           const ny = node.y * sy;
-          const isSelected = selectedTownNodeId === node.id;
+          const isSelected = isDslam ? selectedDslamNodeId === node.id : selectedTownNodeId === node.id;
 
           if (isSelected) {
-            ctx.strokeStyle = '#38bdf8';
+            ctx.strokeStyle = node.type === 'DSLAM_NRA' ? '#f97316' : '#38bdf8';
             ctx.lineWidth = 2;
             ctx.beginPath();
             ctx.arc(nx, ny, 20 * sx, 0, Math.PI * 2);
@@ -193,11 +232,13 @@ export const TownPacketCanvas: React.FC = () => {
 
           ctx.fillStyle = '#0f172a';
           ctx.beginPath();
-          ctx.arc(nx, ny, 13 * sx, 0, Math.PI * 2);
+          ctx.arc(nx, ny, node.type === 'DSLAM_NRA' ? 16 * sx : 13 * sx, 0, Math.PI * 2);
           ctx.fill();
 
           ctx.strokeStyle =
-            node.type === 'CELL_TOWER_5G'
+            node.type === 'DSLAM_NRA'
+              ? '#f97316'
+              : node.type === 'CELL_TOWER_5G'
               ? '#f59e0b'
               : node.type === 'MUNICIPAL_DATACENTER'
               ? '#10b981'
@@ -208,11 +249,15 @@ export const TownPacketCanvas: React.FC = () => {
           ctx.fillStyle = '#f8fafc';
           ctx.font = `600 ${10.5 * sx}px Plus Jakarta Sans, sans-serif`;
           ctx.textAlign = 'center';
-          ctx.fillText(node.label, nx, ny - 18 * sy);
+          ctx.fillText(node.label, nx, ny - 20 * sy);
 
           ctx.fillStyle = '#94a3b8';
           ctx.font = `500 ${9 * sx}px IBM Plex Mono, monospace`;
-          ctx.fillText(`L${node.osiLayer}`, nx, ny + 25 * sy);
+          ctx.fillText(
+            node.type === 'DSLAM_NRA' ? 'Cuivre → Fibre' : `L${node.osiLayer}`,
+            nx,
+            ny + 26 * sy
+          );
         }
       }
 
@@ -256,7 +301,15 @@ export const TownPacketCanvas: React.FC = () => {
 
     render();
     return () => cancelAnimationFrame(rafId);
-  }, [townScope, townIncident, selectedTownNodeId, selectedInterCityNodeId, townFlightPackets, activePath]);
+  }, [
+    townScope,
+    townIncident,
+    selectedTownNodeId,
+    selectedInterCityNodeId,
+    selectedDslamNodeId,
+    townFlightPackets,
+    activePath,
+  ]);
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -268,6 +321,9 @@ export const TownPacketCanvas: React.FC = () => {
     if (townScope === 'INTER_CITIES') {
       const hitCity = INTERCITY_NODES.find(n => Math.hypot(n.x - cx, n.y - cy) < 34);
       if (hitCity) dispatch({ type: 'SELECT_INTERCITY_NODE', payload: hitCity.id });
+    } else if (townScope === 'ACCESS_DSLAM') {
+      const hitDslam = DSLAM_NODES.find(n => Math.hypot(n.x - cx, n.y - cy) < 34);
+      if (hitDslam) dispatch({ type: 'SELECT_DSLAM_NODE', payload: hitDslam.id });
     } else {
       const hitTown = TOWN_NODES.find(n => Math.hypot(n.x - cx, n.y - cy) < 34);
       if (hitTown) dispatch({ type: 'SELECT_TOWN_NODE', payload: hitTown.id });
